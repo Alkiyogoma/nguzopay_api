@@ -45,6 +45,11 @@ class LogBillerCall
             'crdb' => isset($in['transactionRef'])
                 ? ['payment', $in['transactionRef'], $in['paymentReference'] ?? null, null]
                 : ['inquiry', null, $in['paymentReference'] ?? null, null],
+            'azampay' => match (true) {
+                isset($in['MerchantReferenceId']) => ['status', null, $in['MerchantReferenceId'], null],
+                isset($in['Data']['PgReferenceId']) => ['payment', Arr::get($in, 'Data.PgReferenceId'), Arr::get($in, 'Data.BillIdentifier'), Arr::get($in, 'Data.FspReferenceId')],
+                default => ['inquiry', null, Arr::get($in, 'Data.BillIdentifier'), null],
+            },
             default => [null, null, null, null],
         };
 
@@ -56,8 +61,8 @@ class LogBillerCall
             'payment_reference' => $this->text($reference, 50),
             'bank_reference' => $this->text($bankReference, 100),
             'http_status' => $response->getStatusCode(),
-            'result_code' => $this->text($out['statusCode'] ?? $out['status'] ?? null, 10),
-            'result_message' => $this->text($out['message'] ?? $out['statusDesc'] ?? null, 255),
+            'result_code' => $this->text($out['statusCode'] ?? $out['StatusCode'] ?? $out['status'] ?? null, 10),
+            'result_message' => $this->text($request->attributes->get('biller_refusal') ?? $out['message'] ?? $out['Message'] ?? $out['statusDesc'] ?? null, 255),
             'request' => $in,
             'response' => $out,
             'ip_address' => $request->ip(),

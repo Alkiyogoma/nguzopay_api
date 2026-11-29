@@ -90,6 +90,50 @@ return [
             'timeout' => (int) env('AZAMPAY_TIMEOUT', 15),
             // Azampay's callback does not report the fee: estimate it until statements arrive (P4).
             'fee_bps' => (int) env('AZAMPAY_FEE_BPS', 0),
+            // Bank checkout (CRDB/NMB account debit with the payer's one-time code). Off until Azampay enables it.
+            'bank_checkout' => (bool) env('AZAMPAY_BANK_CHECKOUT', false),
+
+            /*
+            | Disbursements (payouts to Airtel, Mixx/Tigo and AzamPesa wallets only, per the
+            | schema's bankName enum). Every request carries checksum = Base64(RSA-PKCS#1 v1.5(
+            | SHA-512(fields joined))) with Azampay's checksum key. Azampay supplies that key and
+            | the fields, in order, at onboarding; until both are set, nothing is sent.
+            | Field names are paths into the request body, e.g. destination.accountNumber.
+            */
+            'disbursement' => [
+                'enabled' => (bool) env('AZAMPAY_DISBURSEMENT', false),
+                'base_url' => env('AZAMPAY_DISBURSEMENT_URL', 'https://api-disbursement-sandbox.azampay.co.tz'),
+                'checksum_public_key' => env('AZAMPAY_CHECKSUM_PUBLIC_KEY'),
+                'checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_CHECKSUM_FIELDS', '')))),
+                'lookup_checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_LOOKUP_CHECKSUM_FIELDS', '')))),
+                // NguzoPay's payout float wallet at Azampay (the "source" of every transfer).
+                'source_name' => env('AZAMPAY_SOURCE_NAME', 'NGUZO Innovations Limited'),
+                'source_bank' => env('AZAMPAY_SOURCE_BANK', 'azampesa'),
+                'source_account' => env('AZAMPAY_SOURCE_ACCOUNT'),
+                'transfer_type' => env('AZAMPAY_TRANSFER_TYPE', 'MNO'),
+                // The status endpoint path: the schema says /api/v1/azampay/transactionstatus, its samples /azampay/gettransactionstatus.
+                'status_path' => env('AZAMPAY_DISBURSEMENT_STATUS_PATH', '/api/v1/azampay/transactionstatus'),
+                // Restrict the (unsigned) disbursement callback to Azampay's addresses.
+                'callback_ips' => array_values(array_filter(explode(',', (string) env('AZAMPAY_DISBURSEMENT_CALLBACK_IPS', '')))),
+            ],
+        ],
+
+        /*
+        | Azampay Bill Pay: Azampay calls NguzoPay (like a bank) so payers on Azampay
+        | channels can pay NguzoPay control numbers. Every call carries an HS256 JWT
+        | (claims userId, iat, exp; ≤120 s) and, with a body, Hash = hex(HMAC-SHA256(
+        | secret, SHA-256(minified Data JSON))). The secret and userId come from Azampay.
+        */
+        'azampay_billpay' => [
+            'secret' => env('AZAMPAY_BILLPAY_SECRET'),
+            'user_id' => env('AZAMPAY_BILLPAY_USER_ID'),
+            'allowed_ips' => array_values(array_filter(explode(',', (string) env('AZAMPAY_BILLPAY_ALLOWED_IPS', '')))),
+            // Azampay's tokens live at most 120 s; allow this much clock drift on top.
+            'leeway_seconds' => (int) env('AZAMPAY_BILLPAY_LEEWAY', 30),
+            // Floor for partial payments on account numbers and partial invoices.
+            'min_amount' => (int) env('AZAMPAY_BILLPAY_MIN_AMOUNT', 1000),
+            // Azampay's Bill Pay fee is not reported per payment: estimate it until statements (P4).
+            'fee_bps' => (int) env('AZAMPAY_BILLPAY_FEE_BPS', 0),
         ],
 
         /*

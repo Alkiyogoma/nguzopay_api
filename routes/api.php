@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\BillerController;
 use App\Http\Controllers\Api\V1\BusinessAuditController;
 use App\Http\Controllers\Api\V1\BusinessController;
 use App\Http\Controllers\Api\V1\Collections;
+use App\Http\Controllers\Api\V1\DisbursementCallbackController;
 use App\Http\Controllers\Api\V1\KycController;
 use App\Http\Controllers\Api\V1\Merchant\MerchantApiController;
 use App\Http\Controllers\Api\V1\MetaController;
@@ -31,6 +32,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::prefix('public')->name('public.')->middleware('throttle:60,1')->group(function () {
         Route::get('invoices/{token}', [PublicDocumentController::class, 'invoice'])->where('token', '[A-Za-z0-9]{32,40}')->name('invoices.show');
         Route::get('receipts/{token}', [PublicDocumentController::class, 'receipt'])->where('token', '[A-Za-z0-9]{32,40}')->name('receipts.show');
+        // The payer pays from a bank account with their one-time code (D-032). Tight limit: each try debits.
+        Route::post('invoices/{token}/bank-payments', [PublicDocumentController::class, 'payInvoiceByBank'])->where('token', '[A-Za-z0-9]{32,40}')
+            ->middleware('throttle:5,1')->name('invoices.bank-payments.store');
+        Route::get('invoices/{token}/bank-payments/{intent}', [PublicDocumentController::class, 'invoicePayment'])->where('token', '[A-Za-z0-9]{32,40}')->name('invoices.bank-payments.show');
     });
 
     // ── Merchant API (D-028): "Authorization: Bearer np_sk_…", scoped per route ──
@@ -39,6 +44,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('payments', 'payments')->middleware('api.key:payments:read')->name('payments.index');
         Route::get('payments/{id}', 'payment')->middleware('api.key:payments:read')->name('payments.show');
         Route::post('payment-requests', 'requestPayment')->middleware('api.key:payments:write')->name('payment-requests.store');
+        Route::post('payment-requests/bank', 'requestBankPayment')->middleware('api.key:payments:write')->name('payment-requests.bank');
         Route::get('payment-requests/{id}', 'paymentRequest')->middleware('api.key:payments:read')->name('payment-requests.show');
         Route::get('customers', 'customers')->middleware('api.key:customers:read')->name('customers.index');
         Route::post('customers', 'createCustomer')->middleware('api.key:customers:write')->name('customers.store');
@@ -80,6 +86,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('webhooks/{provider}', WebhookController::class)
         ->whereIn('provider', ['mock', 'snippe', 'azampay', 'selcom'])->middleware('throttle:webhooks')->name('webhooks');
 
+    // Azampay disbursement callback (unsigned; payouts settle from Azampay's status endpoint, D-033).
+    Route::post('webhooks/azampay-disburse', DisbursementCallbackController::class)->middleware('throttle:webhooks')->name('webhooks.azampay-disburse');
+
     // Bank billers (CRDB standard bills). One URL serves verification and payment;
     // /verify and /payment are aliases for banks that want two URLs.
     Route::prefix('billers/crdb')->name('billers.crdb')->middleware(['biller.log:crdb', 'biller.source:crdb', 'throttle:webhooks'])->group(function () {
@@ -93,6 +102,13 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('/', [BillerController::class, 'nmb']);
         Route::post('inquiry', [BillerController::class, 'nmb'])->name('.inquiry');
         Route::post('payment-notification', [BillerController::class, 'nmb'])->name('.payment');
+    });
+
+    // Azampay Bill Pay: Azampay pays NguzoPay control numbers (HS256 JWT + Data hash).
+    Route::prefix('billers/azampay')->name('billers.azampay')->middleware(['biller.log:azampay', 'biller.source:azampay_billpay', 'azampay.billpay', 'throttle:webhooks'])->group(function () {
+        Route::post('name-lookup', [BillerController::class, 'azampayNameLookup'])->name('.name-lookup');
+        Route::post('payment', [BillerController::class, 'azampayPayment'])->name('.payment');
+        Route::post('status-check', [BillerController::class, 'azampayStatusCheck'])->name('.status-check');
     });
 
     // Public invitation preview (the invite page shows it before sign-in).
@@ -161,6 +177,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
             Route::get('payment-intents', [Collections\PaymentIntentController::class, 'index'])->name('payment-intents.index');
             Route::post('payment-intents', [Collections\PaymentIntentController::class, 'store'])->middleware('throttle:60,1')->name('payment-intents.store');
+            Route::post('payment-intents/bank', [Collections\PaymentIntentController::class, 'storeBank'])->middleware('throttle:20,1')->name('payment-intents.bank');
             Route::get('payment-intents/{paymentIntent}', [Collections\PaymentIntentController::class, 'show'])->name('payment-intents.show');
             Route::post('payment-intents/{paymentIntent}/cancel', [Collections\PaymentIntentController::class, 'cancel'])->name('payment-intents.cancel');
             Route::post('payment-intents/{paymentIntent}/retry', [Collections\PaymentIntentController::class, 'retry'])->name('payment-intents.retry');
@@ -221,7 +238,12 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('payouts/{payout}/processing', [Admin\PayoutController::class, 'processing'])->name('payouts.processing');
                 Route::post('payouts/{payout}/complete', [Admin\PayoutController::class, 'complete'])->name('payouts.complete');
                 Route::post('payouts/{payout}/fail', [Admin\PayoutController::class, 'fail'])->name('payouts.fail');
+                Route::post('payouts/{payout}/name-check', [Admin\PayoutController::class, 'nameCheck'])->middleware('throttle:20,1')->name('payouts.name-check');
+                Route::post('payouts/{payout}/send-azampay', [Admin\PayoutController::class, 'sendAzampay'])->middleware('throttle:20,1')->name('payouts.send-azampay');
+                Route::post('payouts/{payout}/check-azampay', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-azampay');
             });
+
+            Route::get('integrations', Admin\IntegrationController::class)->name('integrations');
 
             Route::get('staff', [Admin\StaffController::class, 'index'])->name('staff.index');
             Route::middleware('two-factor')->group(function () {

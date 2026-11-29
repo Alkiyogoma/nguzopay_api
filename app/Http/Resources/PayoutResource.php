@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Domain\Payouts\Models\Payout;
+use App\Domain\Payouts\Rails\AzampayDisbursement;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -31,6 +32,14 @@ class PayoutResource extends JsonResource
             'status' => $this->status,
             'external_reference' => $this->external_reference,
             'failure_reason' => $this->failure_reason,
+            'rail' => $this->rail,
+            'rail_state' => $this->rail_state,
+            'rail_message' => $this->rail_message,
+            'rail_sent_at' => $this->rail_sent_at?->toIso8601String(),
+            'provider_reference' => $full ? $this->provider_reference : null,
+            'name_check' => $full ? $this->name_check : null,
+            // Why Azampay can't send it (null when it can). Admin only.
+            'azampay_blocked' => $full ? app(AzampayDisbursement::class)->cannotSend($this->resource) : null,
             'requested_by' => $this->whenLoaded('requestedBy', fn () => $this->requestedBy ? ['id' => $this->requestedBy->id, 'name' => $this->requestedBy->name] : null),
             'processed_by' => $this->whenLoaded('processedBy', fn () => $this->processedBy ? ['id' => $this->processedBy->id, 'name' => $this->processedBy->name] : null),
             'business' => $this->whenLoaded('business', fn () => $this->business ? ['id' => $this->business->id, 'name' => $this->business->displayName(), 'code' => $this->business->code] : null),

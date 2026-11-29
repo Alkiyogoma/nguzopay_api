@@ -53,6 +53,11 @@ class PaymentIntent extends Model
         return $this->hasMany(PaymentAttempt::class)->orderBy('created_at');
     }
 
+    public function bankName(): ?string
+    {
+        return $this->bank ? strtoupper($this->bank) : null;
+    }
+
     public function payment(): HasOne
     {
         return $this->hasOne(Payment::class);

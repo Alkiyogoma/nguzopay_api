@@ -25,6 +25,8 @@ class Payout extends Model
         return [
             'operator' => MobileOperator::class,
             'processed_at' => 'datetime',
+            'rail_sent_at' => 'datetime',
+            'name_check' => 'array',
         ];
     }
 

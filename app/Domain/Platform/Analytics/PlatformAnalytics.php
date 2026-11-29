@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  */
 class PlatformAnalytics
 {
-    private const PROVIDERS = ['mock' => 'Test network', 'snippe' => 'Snippe', 'azampay' => 'Azampay', 'selcom' => 'Selcom', 'crdb' => 'CRDB Bank', 'nmb' => 'NMB Bank'];
+    private const PROVIDERS = ['mock' => 'Test network', 'snippe' => 'Snippe', 'azampay' => 'Azampay', 'selcom' => 'Selcom', 'crdb' => 'CRDB Bank', 'nmb' => 'NMB Bank', 'azampay_billpay' => 'Azampay Bill Pay'];
 
     /** The Analytics page. */
     public function platform(Period $period): array

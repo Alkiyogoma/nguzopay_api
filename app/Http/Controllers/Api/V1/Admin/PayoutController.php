@@ -8,7 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\PayoutResource;
 use Illuminate\Http\Request;
 
-/** NGUZO finance pays withdrawals by hand until the payout rails (P3), then records the outcome here. */
+/** NGUZO finance pays withdrawals by hand or sends them through Azampay (wallets only), and records outcomes here. */
 class PayoutController extends Controller
 {
     public function __construct(private readonly PayoutService $payouts) {}
@@ -28,6 +28,26 @@ class PayoutController extends Controller
         $data = $request->validate(['external_reference' => ['required', 'string', 'max:100']]);
 
         return new PayoutResource($this->payouts->complete($payout, $data['external_reference'], $request->user())->load('business', 'requestedBy', 'processedBy'));
+    }
+
+    /** Azampay name lookup for the recipient's wallet. */
+    public function nameCheck(Request $request, Payout $payout): PayoutResource
+    {
+        return new PayoutResource($this->payouts->checkName($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
+    }
+
+    /** Send the payout through Azampay instead of by hand (D-033). */
+    public function sendAzampay(Request $request, Payout $payout): PayoutResource
+    {
+        return new PayoutResource($this->payouts->sendViaAzampay($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
+    }
+
+    /** Ask Azampay now how a sent payout ended. */
+    public function checkAzampay(Payout $payout): PayoutResource
+    {
+        $this->payouts->confirmFromRail($payout);
+
+        return new PayoutResource($payout->refresh()->load('business', 'requestedBy', 'processedBy'));
     }
 
     public function fail(Request $request, Payout $payout): PayoutResource

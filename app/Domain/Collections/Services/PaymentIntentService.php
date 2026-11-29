@@ -9,6 +9,9 @@ use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Jobs\InitiatePaymentAttempt;
 use App\Domain\Collections\Models\PaymentIntent;
+use App\Domain\Collections\Providers\BankCheckout;
+use App\Domain\Collections\Providers\BankCheckoutProvider;
+use App\Domain\Collections\Providers\CollectionProvider;
 use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Collections\Providers\RecoverableProvider;
 use App\Domain\Identity\Models\User;
@@ -18,7 +21,11 @@ use Illuminate\Validation\ValidationException;
 
 class PaymentIntentService
 {
-    public function __construct(private readonly ProviderRegistry $providers, private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly ProviderRegistry $providers,
+        private readonly AuditLogger $audit,
+        private readonly AttemptOutcome $outcomes,
+    ) {}
 
     /**
      * Ask a payer to pay by mobile-money push. Returns at once; the push is
@@ -89,11 +96,96 @@ class PaymentIntentService
         return $intent->refresh();
     }
 
+    /**
+     * Debit the payer's CRDB or NMB account through Azampay with the one-time code they
+     * made in their bank's USSD menu. Unlike a push, this is sent now, inside this request:
+     * the code must never be queued or stored. It is never replayed; a failed debit needs
+     * a new code and a new request.
+     *
+     * @param  array{invoice_id?: ?string, customer_id?: ?string, amount: int, phone: string, description?: ?string, idempotency_key?: ?string, metadata?: ?array}  $data
+     */
+    public function createBankCheckout(Business $business, array $data, BankCheckout $checkout, ?User $actor = null): PaymentIntent
+    {
+        if (! empty($data['idempotency_key'])) {
+            $existing = $business->paymentIntents()->where('idempotency_key', $data['idempotency_key'])->first();
+            if ($existing) {
+                return $existing; // already sent once; the code is spent
+            }
+        }
+
+        if (! $business->canCollect()) {
+            throw ValidationException::withMessages(['business' => 'Collections open once NguzoPay has verified this business.']);
+        }
+
+        $provider = $this->bankProvider();
+        if (! $provider) {
+            throw ValidationException::withMessages(['bank' => 'Paying from a bank account is not available yet.']);
+        }
+
+        $amount = (int) $data['amount'];
+        [$invoice, $customer] = $this->target($business, $data, $amount);
+
+        ['min' => $min, 'max' => $max] = $provider->limits();
+        if ($amount < $min || $amount > $max) {
+            throw ValidationException::withMessages(['amount' => 'Bank payments must be between '.number_format($min).' and '.number_format($max).' TZS.']);
+        }
+
+        [$intent, $attempt] = DB::transaction(function () use ($business, $data, $amount, $invoice, $customer, $checkout, $actor, $provider) {
+            $intent = new PaymentIntent([
+                'amount' => $amount,
+                'payer_phone' => $data['phone'],
+                'description' => $data['description'] ?? ($invoice ? "Invoice {$invoice->number}" : null),
+                'idempotency_key' => $data['idempotency_key'] ?? null,
+                'metadata' => $data['metadata'] ?? null,
+                'expires_at' => now()->addMinutes((int) config('nguzopay.payments.intent_ttl_minutes')),
+            ]);
+            $intent->forceFill([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'invoice_id' => $invoice?->id,
+                'created_by' => $actor?->id,
+                'channel' => 'bank',
+                'bank' => $checkout->bank,
+                'payer_account' => $checkout->maskedAccount(),
+            ])->save();
+
+            $attempt = $intent->attempts()->create(['provider' => $provider->code()]);
+
+            $this->audit->record('payment_intent.created', $intent, [
+                'amount' => $amount, 'provider' => $provider->code(), 'channel' => 'bank', 'bank' => $checkout->bankName(),
+                'account' => $checkout->maskedAccount(), 'invoice' => $invoice?->number,
+            ], actor: $actor, business: $business);
+
+            return [$intent, $attempt];
+        });
+
+        $attempt->setRelation('intent', $intent->load('business', 'customer'));
+        $this->outcomes->apply($attempt, $provider->initiateBankCheckout($attempt, $intent, $checkout));
+
+        return $intent->refresh();
+    }
+
+    /** The enabled provider that offers bank checkout, if any. */
+    public function bankProvider(): (BankCheckoutProvider&CollectionProvider)|null
+    {
+        foreach ($this->providers->enabled() as $code) {
+            $provider = $this->providers->get($code);
+            if ($provider instanceof BankCheckoutProvider && $provider->bankCheckoutEnabled()) {
+                return $provider;
+            }
+        }
+
+        return null;
+    }
+
     /** Try a failed or expired intent again, on the same or another provider. */
     public function retry(PaymentIntent $intent, ?string $provider, User $actor): PaymentIntent
     {
         if (! in_array($intent->status, [IntentStatus::Failed, IntentStatus::Expired], true)) {
             throw ValidationException::withMessages(['status' => 'Only a failed or expired request can be sent again.']);
+        }
+        if ($intent->channel === 'bank') {
+            throw ValidationException::withMessages(['status' => 'A bank payment needs a new one-time code. Start a new bank payment instead.']);
         }
 
         $provider ??= $intent->attempts()->reorder('id', 'desc')->value('provider') ?? $this->providers->default();

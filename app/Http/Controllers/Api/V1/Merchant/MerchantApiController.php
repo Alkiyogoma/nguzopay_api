@@ -79,6 +79,28 @@ class MerchantApiController extends Controller
         return (new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts')))->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
     }
 
+    /** Bank-account debit with the payer's one-time code (Azampay bank checkout). */
+    public function requestBankPayment(Request $request, PaymentIntentService $intents): JsonResponse
+    {
+        $data = $request->validate([
+            'invoice_id' => ['nullable', 'string'],
+            'customer_id' => ['nullable', 'string'],
+            'amount' => ['required', 'integer', 'min:1'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
+            'metadata' => ['nullable', 'array'],
+        ]);
+        $data['phone'] = $this->phone($request);
+        $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        /** @var ApiKey $key */
+        $key = $request->attributes->get('api_key');
+        $data['metadata'] = ($data['metadata'] ?? []) + ['api_key' => $key->prefix];
+
+        $intent = $intents->createBankCheckout($this->business($request), $data, $this->bankCheckout($request));
+
+        return (new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts')))->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
+    }
+
     public function paymentRequest(Request $request, string $id): PaymentIntentResource
     {
         return new PaymentIntentResource(PaymentIntent::where('business_id', $this->business($request)->id)->with('customer', 'invoice', 'attempts', 'payment')->findOrFail($id));

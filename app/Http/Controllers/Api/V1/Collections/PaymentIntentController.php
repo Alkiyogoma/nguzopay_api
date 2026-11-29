@@ -54,6 +54,28 @@ class PaymentIntentController extends Controller
             ->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
     }
 
+    /** Pay from a CRDB/NMB account with the payer's one-time code (sent now, never queued). */
+    public function storeBank(Request $request, Business $business): JsonResponse
+    {
+        $this->authorize('collect', $business);
+
+        $data = $request->validate([
+            'invoice_id' => ['nullable', 'string'],
+            'customer_id' => ['nullable', 'string'],
+            'amount' => ['required', 'integer', 'min:1'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
+        ]);
+        $data['phone'] = $this->phone($request);
+        $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        $checkout = $this->bankCheckout($request);
+
+        $intent = $this->intents->createBankCheckout($business, $data, $checkout, $request->user());
+
+        return (new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts')))
+            ->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
+    }
+
     public function show(Business $business, PaymentIntent $paymentIntent): PaymentIntentResource
     {
         $this->authorize('viewPayments', $business);

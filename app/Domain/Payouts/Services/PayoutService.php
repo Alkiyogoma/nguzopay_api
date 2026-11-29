@@ -11,6 +11,7 @@ use App\Domain\Ledger\Enums\AccountType;
 use App\Domain\Ledger\Services\Ledger;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
+use App\Domain\Payouts\Rails\AzampayDisbursement;
 use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,7 +25,11 @@ use Illuminate\Validation\ValidationException;
  */
 class PayoutService
 {
-    public function __construct(private readonly Ledger $ledger, private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly Ledger $ledger,
+        private readonly AuditLogger $audit,
+        private readonly AzampayDisbursement $disbursement,
+    ) {}
 
     /** @return array{owed: int, reserved: int, available: int, fee: int, min: int} */
     public function balance(Business $business): array
@@ -176,8 +181,8 @@ class PayoutService
         return $this->transition($payout, ['requested'], 'processing', $admin, 'payout.processing');
     }
 
-    /** The money left: book it (merchant payable down, payout float down; fee to revenue). */
-    public function complete(Payout $payout, string $externalReference, User $admin): Payout
+    /** The money left: book it (merchant payable down, payout float down; fee to revenue). A null actor is the payout rail. */
+    public function complete(Payout $payout, string $externalReference, ?User $admin): Payout
     {
         return DB::transaction(function () use ($payout, $externalReference, $admin) {
             $payout = $this->transition($payout, ['requested', 'processing'], 'completed', $admin, 'payout.completed', ['external_reference' => $externalReference]);
@@ -195,7 +200,7 @@ class PayoutService
     }
 
     /** The money stays owed and becomes available to withdraw by hand. */
-    public function fail(Payout $payout, string $reason, User $admin): Payout
+    public function fail(Payout $payout, string $reason, ?User $admin): Payout
     {
         $payout = $this->transition($payout, ['requested', 'processing'], 'failed', $admin, 'payout.failed', ['failure_reason' => mb_substr($reason, 0, 255)]);
         $payout->settlement?->forceFill(['status' => 'failed'])->save();
@@ -203,7 +208,7 @@ class PayoutService
         return $payout;
     }
 
-    private function transition(Payout $payout, array $from, string $to, User $actor, string $action, array $extra = []): Payout
+    private function transition(Payout $payout, array $from, string $to, ?User $actor, string $action, array $extra = []): Payout
     {
         return DB::transaction(function () use ($payout, $from, $to, $actor, $action, $extra) {
             $payout = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
@@ -211,11 +216,99 @@ class PayoutService
                 throw ValidationException::withMessages(['status' => "This withdrawal is {$payout->status} and can't be changed that way."]);
             }
 
-            $payout->forceFill($extra + ['status' => $to] + ($to === 'cancelled' ? [] : ['processed_by' => $actor->id, 'processed_at' => now()]))->save();
+            $payout->forceFill($extra + ['status' => $to] + ($to === 'cancelled' ? [] : ['processed_by' => $actor?->id ?? $payout->processed_by, 'processed_at' => now()]))->save();
             $this->audit->record($action, $payout, array_filter(['reference' => $payout->reference] + $extra), actor: $actor, business: $payout->business);
 
             return $payout;
         });
+    }
+
+    /** Ask Azampay whose wallet this is, so finance can compare it with the recipient name. */
+    public function checkName(Payout $payout, User $admin): Payout
+    {
+        $bank = $this->disbursement->bankName($payout);
+        if (! $bank) {
+            throw ValidationException::withMessages(['payout' => 'Azampay looks up Airtel Money, Mixx by Yas and AzamPesa wallets only.']);
+        }
+
+        $result = $this->disbursement->nameLookup($bank, $payout->recipient_account);
+        $payout->forceFill(['name_check' => $result + ['checked_at' => now()->toIso8601String()]])->save();
+        $this->audit->record('payout.name_checked', $payout, ['reference' => $payout->reference, 'found' => $result['name']], actor: $admin, business: $payout->business);
+
+        return $payout;
+    }
+
+    /**
+     * Finance sends a requested payout through Azampay. The payout is locked into
+     * "processing" before the call, so it can't be sent twice or paid by hand meanwhile.
+     * Refused: back to "requested" with the reason. Otherwise it waits for the outcome,
+     * which is only accepted once Azampay's status endpoint confirms it.
+     */
+    public function sendViaAzampay(Payout $payout, User $admin): Payout
+    {
+        if ($reason = $this->disbursement->cannotSend($payout)) {
+            throw ValidationException::withMessages(['payout' => $reason]);
+        }
+
+        $payout = $this->transition($payout, ['requested'], 'processing', $admin, 'payout.rail_sending', ['rail' => 'azampay', 'rail_state' => 'sending', 'rail_sent_at' => now()]);
+        $result = $this->disbursement->disburse($payout->loadMissing('business'));
+
+        return DB::transaction(function () use ($payout, $result, $admin) {
+            $payout = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
+
+            if (! $result->wentOut()) {
+                $payout->forceFill(['status' => 'requested', 'rail' => null, 'rail_state' => null, 'rail_sent_at' => null, 'rail_message' => mb_substr($result->message, 0, 255), 'processed_by' => null, 'processed_at' => null])->save();
+                $this->audit->record('payout.rail_refused', $payout, ['reference' => $payout->reference, 'message' => $result->message], actor: $admin, business: $payout->business);
+
+                return $payout;
+            }
+
+            $payout->forceFill([
+                'provider_reference' => $payout->provider_reference ?? $result->reference,
+                'rail_state' => $result->state,
+                'rail_message' => mb_substr($result->message, 0, 255),
+            ])->save();
+            $this->audit->record('payout.rail_sent', $payout, ['reference' => $payout->reference, 'state' => $result->state, 'pg_reference' => $result->reference], actor: $admin, business: $payout->business);
+
+            return $payout;
+        });
+    }
+
+    /**
+     * Settle a rail payout from Azampay's status endpoint (never from the callback alone,
+     * which is unsigned). Returns the new status, or null while it is still pending.
+     */
+    public function confirmFromRail(Payout $payout, ?string $pgReference = null): ?string
+    {
+        if ($payout->rail !== 'azampay' || $payout->status !== 'processing') {
+            return null;
+        }
+        if ($pgReference && ! $payout->provider_reference) {
+            $payout->forceFill(['provider_reference' => mb_substr($pgReference, 0, 128)])->save();
+        }
+
+        $status = $this->disbursement->status($payout);
+        if (! in_array($status['outcome'], ['success', 'failure'], true)) {
+            return null;
+        }
+
+        // The callback and the scheduled check can race: settle under the payout lock, once.
+        try {
+            return DB::transaction(function () use ($payout, $status) {
+                $locked = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
+                if ($locked->status !== 'processing' || $locked->rail !== 'azampay') {
+                    return null; // already settled by the other path, or by finance
+                }
+
+                $status['outcome'] === 'success'
+                    ? $this->complete($locked, $status['reference'] ?? $locked->provider_reference, null)
+                    : $this->fail($locked, 'Azampay: '.($status['message'] ?? 'the transfer failed.'), null);
+
+                return $status['outcome'] === 'success' ? 'completed' : 'failed';
+            });
+        } catch (ValidationException) {
+            return null;
+        }
     }
 
     /** @return array<string, mixed> */

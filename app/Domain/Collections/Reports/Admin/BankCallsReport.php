@@ -9,10 +9,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 
-/** The biller_calls log (D-025): every NMB/CRDB call and our answer, for disputes. */
+/** The biller_calls log (D-025): every NMB/CRDB/Azampay Bill Pay call and our answer, for disputes. */
 class BankCallsReport extends Report
 {
-    private const OK = ['nmb' => '600', 'crdb' => '200'];
+    private const OK = ['nmb' => '600', 'crdb' => '200', 'azampay' => '0'];
 
     public function title(): string
     {
@@ -32,8 +32,8 @@ class BankCallsReport extends Report
     protected function rules(): array
     {
         return [
-            'bank' => ['nullable', Rule::in(['nmb', 'crdb'])],
-            'kind' => ['nullable', Rule::in(['inquiry', 'payment'])],
+            'bank' => ['nullable', Rule::in(array_keys(self::OK))],
+            'kind' => ['nullable', Rule::in(['inquiry', 'payment', 'status'])],
             'outcome' => ['nullable', Rule::in(['ok', 'refused'])],
         ];
     }
@@ -47,8 +47,7 @@ class BankCallsReport extends Report
             $query->where('kind', $f['kind']);
         }
         if (! empty($f['outcome'])) {
-            $ok = fn ($w) => $w->where(fn ($x) => $x->where('biller', 'nmb')->where('result_code', self::OK['nmb']))
-                ->orWhere(fn ($x) => $x->where('biller', 'crdb')->where('result_code', self::OK['crdb']));
+            $ok = self::okClause(...);
             $f['outcome'] === 'ok' ? $query->where($ok) : $query->whereNot($ok);
         }
         if (! empty($f['q'])) {
@@ -70,8 +69,7 @@ class BankCallsReport extends Report
     {
         $q = fn () => (clone $filtered)->reorder();
         $total = $q()->count();
-        $ok = $q()->where(fn ($w) => $w->where(fn ($x) => $x->where('biller', 'nmb')->where('result_code', '600'))
-            ->orWhere(fn ($x) => $x->where('biller', 'crdb')->where('result_code', '200')))->count();
+        $ok = $q()->where(self::okClause(...))->count();
 
         return [
             self::card('calls', 'Calls', $total),
@@ -119,5 +117,13 @@ class BankCallsReport extends Report
     public static function accepted(BillerCall $c): bool
     {
         return ($c->result_code ?? null) === (self::OK[$c->biller] ?? null);
+    }
+
+    /** Calls we answered with the caller's success code. */
+    private static function okClause(Builder $w): void
+    {
+        foreach (self::OK as $biller => $code) {
+            $w->orWhere(fn ($x) => $x->where('biller', $biller)->where('result_code', $code));
+        }
     }
 }

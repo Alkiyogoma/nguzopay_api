@@ -6,18 +6,21 @@ use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\PaymentAttempt;
 use App\Domain\Collections\Models\PaymentIntent;
+use DateTimeInterface;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Throwable;
 
 /**
  * Azampay MNO checkout (USSD push). Notes and caveats: DEVELOPMENT_PLAN §4 "Azampay".
  */
-class AzampayProvider implements CollectionProvider
+class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 {
     private const TOKEN_CACHE = 'azampay:token';
 
@@ -55,15 +58,65 @@ class AzampayProvider implements CollectionProvider
             'additionalProperties' => ['intent_id' => $intent->id, 'merchant' => $intent->business->code],
         ];
 
+        return $this->checkout('/azampay/mno/checkout', $payload);
+    }
+
+    public function bankCheckoutEnabled(): bool
+    {
+        return (bool) config('nguzopay.payments.azampay.bank_checkout');
+    }
+
+    /**
+     * Debit the payer's CRDB or NMB account (Azampay "Bank Checkout"). The payer made the
+     * one-time code in their bank's USSD menu; it goes to Azampay once and is never kept:
+     * not in the attempt, not in logs, not in the stored response.
+     */
+    public function initiateBankCheckout(PaymentAttempt $attempt, PaymentIntent $intent, BankCheckout $checkout): InitiationResult
+    {
+        $payload = [
+            'amount' => (string) $intent->amount,
+            'currencyCode' => 'TZS',
+            'merchantAccountNumber' => $checkout->accountNumber, // the payer's account (Azampay's naming)
+            'merchantMobileNumber' => $intent->payer_phone,
+            'merchantName' => $intent->customer?->name ? mb_substr($intent->customer->name, 0, 100) : null,
+            'otp' => $checkout->otp(),
+            'provider' => $checkout->bankName(),
+            'referenceId' => $attempt->id,
+            'additionalProperties' => ['intent_id' => $intent->id, 'merchant' => $intent->business->code],
+        ];
+
+        $result = $this->checkout('/azampay/bank/checkout', $payload, 'No answer from Azampay; waiting for the bank to confirm.');
+        unset($payload);
+
+        return $result;
+    }
+
+    /**
+     * POST a checkout. Without a token nothing reaches the payer, so a sign-in failure is
+     * definite even on a timeout. After that: success=false on a 200, or a 4xx, is definite;
+     * a 5xx or timeout is ambiguous (the payer may still be charged; wait for the callback).
+     */
+    private function checkout(string $path, array $payload, string $noAnswer = 'No answer from Azampay; waiting for confirmation.'): InitiationResult
+    {
         try {
-            $response = $this->send(fn (PendingRequest $http) => $http->post('/azampay/mno/checkout', $payload));
+            $token = $this->token();
         } catch (ConnectionException) {
-            return InitiationResult::ambiguous('No answer from Azampay; waiting for confirmation.');
+            return InitiationResult::failed('Azampay could not be reached to sign in; nothing was sent.');
         } catch (RuntimeException $e) {
             return InitiationResult::failed($e->getMessage());
         }
 
-        $body = $response->json() ?? [];
+        try {
+            $response = $this->send(fn (PendingRequest $http) => $http->post($path, $payload), $token);
+        } catch (ConnectionException) {
+            return InitiationResult::ambiguous($noAnswer);
+        } catch (RuntimeException $e) {
+            // The token was refused on the retry after a 401: the request was not accepted.
+            return InitiationResult::failed($e->getMessage());
+        }
+
+        // Never keep anything that echoes the one-time code.
+        $body = array_diff_key((array) ($response->json() ?? []), array_flip(['otp', 'OTP', 'Otp']));
 
         if ($response->successful() && ($body['success'] ?? false)) {
             return InitiationResult::sent($body['transactionId'] ?? null, $body, $body['message'] ?? null);
@@ -71,7 +124,6 @@ class AzampayProvider implements CollectionProvider
 
         $message = 'Azampay: '.($body['message'] ?? $body['title'] ?? $response->reason());
 
-        // success=false on a 200, or a 400 validation error: definite. 5xx or timeout: ambiguous.
         return $response->successful() || $response->clientError()
             ? InitiationResult::failed($message, $body)
             : InitiationResult::ambiguous($message, $body);
@@ -108,7 +160,7 @@ class AzampayProvider implements CollectionProvider
             providerFee: null, // not reported; estimated from config until statements (P4)
             operator: MobileOperator::tryFromProvider($data['operator'] ?? null),
             payerPhone: isset($data['msisdn']) ? ltrim((string) $data['msisdn'], '+') : null,
-            failureReason: $status === 'success' ? null : ($data['message'] ?? null),
+            failureReason: in_array($status, ['success', 'successful', 'completed'], true) ? null : ($data['message'] ?? null),
             payload: array_diff_key($data, array_flip(['password', 'user'])),
         );
     }
@@ -161,7 +213,7 @@ class AzampayProvider implements CollectionProvider
         return Cache::remember(self::KEY_CACHE, now()->addDay(), function () {
             try {
                 $response = $this->send(fn (PendingRequest $http) => $http->get('/azampay/v1/public-key', ['format' => 'Pem']));
-            } catch (\Throwable) {
+            } catch (Throwable) {
                 return null;
             }
 
@@ -170,9 +222,9 @@ class AzampayProvider implements CollectionProvider
     }
 
     /** Authenticated call with one token refresh on 401. */
-    private function send(callable $call): Response
+    private function send(callable $call, ?string $token = null): Response
     {
-        $response = $call($this->http($this->token()));
+        $response = $call($this->http($token ?? $this->token()));
 
         if ($response->status() === 401) {
             Cache::forget(self::TOKEN_CACHE);
@@ -193,6 +245,19 @@ class AzampayProvider implements CollectionProvider
             ->timeout($config['timeout']);
     }
 
+    /**
+     * The cached Azampay access token, shared with the disbursement client (same app
+     * credentials). Throws when Azampay refuses the credentials or cannot be reached.
+     */
+    public function accessToken(bool $fresh = false): string
+    {
+        if ($fresh) {
+            Cache::forget(self::TOKEN_CACHE);
+        }
+
+        return $this->token();
+    }
+
     private function token(): string
     {
         $cached = Cache::get(self::TOKEN_CACHE);
@@ -210,13 +275,43 @@ class AzampayProvider implements CollectionProvider
 
         $token = $response->json('data.accessToken');
         if (! $response->successful() || ! is_string($token) || $token === '') {
-            throw new RuntimeException('Azampay rejected NguzoPay\'s credentials ('.$response->status().').');
+            // 423 = invalid app details or an expired client secret (Azampay schema).
+            $why = $response->status() === 423 ? 'the client secret is invalid or expired' : 'HTTP '.$response->status();
+            throw new RuntimeException("Azampay rejected NguzoPay's credentials ({$why}).");
         }
 
-        // Expiry format is not documented: refresh well inside an hour, and on any 401.
-        Cache::put(self::TOKEN_CACHE, $token, now()->addMinutes(50));
+        Cache::put(self::TOKEN_CACHE, $token, $this->tokenExpiry($response->json('data.expire')));
 
         return $token;
+    }
+
+    /**
+     * The token response carries data.expire, but its type is not specified (the schema
+     * says "object"). Accept a date or a lifetime in seconds; refresh 60 s early; never
+     * cache longer than 24 h or shorter than 1 minute. Unknown: 50 minutes. A 401 always refreshes.
+     */
+    private function tokenExpiry(mixed $expire): DateTimeInterface
+    {
+        $at = null;
+        if (is_numeric($expire)) {
+            $value = (int) $expire;
+            // Epoch seconds, or a lifetime in seconds.
+            $at = $value > 1_000_000_000 ? now()->setTimestamp($value) : now()->addSeconds($value);
+        } elseif (is_string($expire) && trim($expire) !== '') {
+            try {
+                $at = Carbon::parse($expire);
+            } catch (Throwable) {
+                $at = null;
+            }
+        }
+
+        if (! $at) {
+            return now()->addMinutes(50);
+        }
+
+        $at = Carbon::instance($at)->subSeconds(60);
+
+        return $at->lt(now()->addMinute()) ? now()->addMinute() : ($at->gt(now()->addDay()) ? now()->addDay() : $at);
     }
 
     private function operatorName(MobileOperator $operator): string

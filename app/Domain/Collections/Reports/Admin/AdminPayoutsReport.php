@@ -29,18 +29,25 @@ class AdminPayoutsReport extends PayoutsReport
 
     protected function rules(): array
     {
-        return [...parent::rules(), ...$this->businessRules()];
+        return [...parent::rules(), ...$this->businessRules(), 'rail' => ['nullable', 'in:azampay,manual']];
     }
 
     protected function filter(Builder $query, array $f): void
     {
         parent::filter($query, $f);
         $this->filterBusinesses($query, $f, 'payouts.business_id');
+        match ($f['rail'] ?? null) {
+            'azampay' => $query->where('payouts.rail', 'azampay'),
+            'manual' => $query->whereNull('payouts.rail'),
+            default => null,
+        };
     }
 
     protected function describe(array $f): array
     {
-        return [...$this->describeBusinesses($f), ...parent::describe($f)];
+        $rail = ['azampay' => 'Sent via Azampay', 'manual' => 'Paid by hand'][$f['rail'] ?? ''] ?? null;
+
+        return [...$this->describeBusinesses($f), ...parent::describe($f), ...($rail ? ["Paid: {$rail}"] : [])];
     }
 
     public function summary(Builder $filtered, ?Business $business): array
@@ -59,6 +66,7 @@ class AdminPayoutsReport extends PayoutsReport
     {
         $columns = parent::columns();
         $columns['account'] = ['Account', 'text'];
+        $columns['via'] = ['Paid via', 'text'];
 
         return ['business' => ['Business', 'text'], ...$columns];
     }
@@ -67,6 +75,7 @@ class AdminPayoutsReport extends PayoutsReport
     public function row(Model $p): array
     {
         // Finance needs the full account to pay; the export is audited.
-        return ['business' => self::businessName($p->business), ...parent::row($p), 'account' => $p->recipient_account];
+        return ['business' => self::businessName($p->business), ...parent::row($p), 'account' => $p->recipient_account,
+            'via' => $p->rail === 'azampay' ? 'Azampay' : ($p->status === 'completed' ? 'By hand' : null)];
     }
 }

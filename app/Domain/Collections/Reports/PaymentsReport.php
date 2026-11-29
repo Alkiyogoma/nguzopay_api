@@ -10,10 +10,10 @@ use Illuminate\Validation\Rule;
 
 class PaymentsReport extends Report
 {
-    private const PROVIDERS = ['mock' => 'Test network', 'snippe' => 'Snippe', 'azampay' => 'Azampay', 'selcom' => 'Selcom', 'crdb' => 'CRDB Bank', 'nmb' => 'NMB Bank', 'manual' => 'Recorded by hand'];
+    private const PROVIDERS = ['mock' => 'Test network', 'snippe' => 'Snippe', 'azampay' => 'Azampay', 'selcom' => 'Selcom', 'crdb' => 'CRDB Bank', 'nmb' => 'NMB Bank', 'azampay_billpay' => 'Azampay Bill Pay', 'manual' => 'Recorded by hand'];
 
     private const METHOD_PROVIDERS = [
-        'mobile_money' => ['mock', 'snippe', 'azampay', 'selcom'],
+        'mobile_money' => ['mock', 'snippe', 'azampay', 'selcom', 'azampay_billpay'],
         'bank' => ['crdb', 'nmb'],
         'manual' => ['manual'],
     ];
@@ -47,7 +47,12 @@ class PaymentsReport extends Report
     protected function filter(Builder $query, array $f): void
     {
         if (! empty($f['method'])) {
-            $query->whereIn('provider', self::METHOD_PROVIDERS[$f['method']]);
+            // By channel, so a bank-account debit through Azampay counts as a bank payment.
+            match ($f['method']) {
+                'manual' => $query->where('provider', Payment::MANUAL),
+                'bank' => $query->where('provider', '!=', Payment::MANUAL)->where('channel', 'bank'),
+                default => $query->where('provider', '!=', Payment::MANUAL)->where('channel', '!=', 'bank'),
+            };
         }
         if (! empty($f['status'])) {
             $query->where('payments.status', $f['status']);
@@ -119,7 +124,7 @@ class PaymentsReport extends Report
             'group' => $p->customer?->group?->name,
             'method' => match (true) {
                 $p->isManual() => (Payment::METHODS[$p->channel] ?? 'Manual').' (recorded)',
-                $p->channel === 'bank' => self::PROVIDERS[$p->provider] ?? 'Bank',
+                $p->channel === 'bank' => isset($p->details['bank']) ? $p->details['bank'].' account (Azampay)' : (self::PROVIDERS[$p->provider] ?? 'Bank'),
                 default => $p->operator?->label() ?? 'Mobile money',
             },
             'reference' => $p->provider_reference,

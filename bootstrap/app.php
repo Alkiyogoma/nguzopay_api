@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateApiKey;
+use App\Http\Middleware\EnsureAzampayBillPay;
 use App\Http\Middleware\EnsureBillerSource;
 use App\Http\Middleware\EnsureNmbToken;
 use App\Http\Middleware\EnsurePlatformAdmin;
@@ -24,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'two-factor' => EnsureTwoFactorEnabled::class,
             'biller.source' => EnsureBillerSource::class,
             'nmb.token' => EnsureNmbToken::class,
+            'azampay.billpay' => EnsureAzampayBillPay::class,
             'biller.log' => LogBillerCall::class,
             'api.key' => AuthenticateApiKey::class,
         ]);

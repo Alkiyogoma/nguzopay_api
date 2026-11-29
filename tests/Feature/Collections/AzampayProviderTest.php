@@ -5,6 +5,7 @@ namespace Tests\Feature\Collections;
 use App\Domain\Collections\Models\InboundEvent;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentAttempt;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -191,5 +192,30 @@ class AzampayProviderTest extends CollectionsTestCase
 
         $this->azampayCallback(PaymentAttempt::sole()->id)->assertOk();
         $this->assertSame(1, Payment::count());
+    }
+
+    public function test_unreachable_authenticator_is_a_definite_failure(): void
+    {
+        Http::fake(['authenticator-sandbox.azampay.co.tz/*' => fn () => throw new ConnectionException('timeout')]);
+
+        // No token, so no push went out: the request fails at once instead of waiting for expiry.
+        $this->assertSame('failed', $this->intent()['status']);
+        Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/azampay/mno/checkout'));
+    }
+
+    public function test_token_is_cached_until_azampay_says_it_expires(): void
+    {
+        Http::fake([
+            'authenticator-sandbox.azampay.co.tz/*' => Http::response(['data' => ['accessToken' => 'jwt-1', 'expire' => now()->addMinutes(5)->toIso8601String()], 'success' => true]),
+            'sandbox.azampay.co.tz/azampay/mno/checkout' => Http::response(['transactionId' => 'az-tx-1', 'success' => true]),
+        ]);
+
+        $this->intent();
+        $this->travel(3)->minutes();
+        $this->intent('0754000111');
+        $this->travel(2)->minutes(); // inside the 60 s safety margin: refreshed
+        $this->intent('0754000222');
+
+        Http::assertSentCount(5); // two tokens, three checkouts
     }
 }

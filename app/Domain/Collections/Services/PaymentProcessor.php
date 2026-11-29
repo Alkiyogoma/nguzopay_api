@@ -101,6 +101,9 @@ class PaymentProcessor
             'operator' => $n->operator ?? $intent->operator,
             'payer_phone' => $n->payerPhone ?? $intent->payer_phone,
             'amount' => $amount,
+            'details' => $intent->channel === 'bank'
+                ? ['bank' => $intent->bankName(), 'account' => $intent->payer_account, 'via' => 'Azampay bank checkout']
+                : null,
         ], $n->providerFee, $intent->invoice);
 
         if ($amount !== $intent->amount) {

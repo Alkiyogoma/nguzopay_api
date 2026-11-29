@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Domain\Collections\Providers\BankCheckout;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Http\Resources\UserResource;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
@@ -31,6 +33,33 @@ abstract class Controller
         } catch (InvalidArgumentException $e) {
             throw ValidationException::withMessages([$field => $e->getMessage()]);
         }
+    }
+
+    /**
+     * The payer's bank account and the one-time code from their bank's USSD menu.
+     * The code is read here and goes only into the returned object (never stored or logged).
+     */
+    protected function bankCheckout(Request $request): BankCheckout
+    {
+        $request->validate([
+            'bank' => ['required', Rule::in(array_keys(BankCheckout::BANKS))],
+            'account_number' => ['required', 'string', 'max:40'],
+            'otp' => ['required', 'string', 'max:12'],
+        ], [
+            'bank.required' => 'Choose your bank.',
+            'otp.required' => 'Enter the one-time code from your bank.',
+        ]);
+
+        $account = preg_replace('/[\s-]/', '', (string) $request->input('account_number'));
+        if (! preg_match('/^\d{8,20}$/', $account)) {
+            throw ValidationException::withMessages(['account_number' => 'Enter your bank account number (digits only).']);
+        }
+        $otp = preg_replace('/\s/', '', (string) $request->input('otp'));
+        if (! preg_match('/^\d{4,8}$/', $otp)) {
+            throw ValidationException::withMessages(['otp' => 'The one-time code is 4 to 8 digits.']);
+        }
+
+        return new BankCheckout((string) $request->input('bank'), $account, $otp);
     }
 
     /** Session payload shared by every sign-in endpoint. */

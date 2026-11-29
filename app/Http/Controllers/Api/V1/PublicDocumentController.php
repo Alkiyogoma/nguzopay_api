@@ -5,10 +5,15 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Billers\AzampayBillPayAuth;
 use App\Domain\Collections\Models\Payment;
+use App\Domain\Collections\Models\PaymentIntent;
+use App\Domain\Collections\Services\PaymentIntentService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 /**
  * What the QR code on a printed invoice or receipt opens. Anyone with the link
@@ -43,6 +48,9 @@ class PublicDocumentController extends Controller
                 'created_at' => $invoice->created_at?->toIso8601String(),
                 'void_reason' => $invoice->status === InvoiceStatus::Void ? $invoice->void_reason : null,
                 'control_number' => $invoice->controlNumber?->number,
+                'bank_checkout' => $open && $this->bankCheckoutOpen($invoice, app(PaymentIntentService::class)),
+                // Payers can use the control number on Azampay channels (AzamPesa, agents) once Bill Pay is live (D-031).
+                'azampay_bill_pay' => $open && AzampayBillPayAuth::fromConfig()->configured(),
                 'customer' => ['name' => $invoice->customer?->name, 'reference' => $invoice->customer?->reference],
                 'lines' => $invoice->lines->map(fn ($l) => ['description' => $l->description, 'quantity' => $l->quantity, 'unit_amount' => $l->unit_amount, 'amount' => $l->amount]),
                 'installments' => $invoice->installments->map(fn ($i) => [
@@ -64,6 +72,60 @@ class PublicDocumentController extends Controller
         ]]);
     }
 
+    /**
+     * The payer pays this invoice from their CRDB/NMB account, with the one-time code
+     * from their bank's USSD menu. Only this invoice, only its customer, at least its minimum.
+     */
+    public function payInvoiceByBank(Request $request, string $token, PaymentIntentService $intents): JsonResponse
+    {
+        $invoice = Invoice::where('public_token', $token)->with('business')->firstOrFail();
+        if (! $this->bankCheckoutOpen($invoice, $intents)) {
+            throw ValidationException::withMessages(['bank' => 'This invoice cannot be paid from a bank account here.']);
+        }
+
+        $data = $request->validate(['amount' => ['required', 'integer', 'min:1']]);
+        $data['phone'] = $this->phone($request);
+        $data['invoice_id'] = $invoice->id;
+        $data['description'] = "Invoice {$invoice->number} (paid from the invoice page)";
+        $data['metadata'] = ['source' => 'invoice_page'];
+        $checkout = $this->bankCheckout($request);
+
+        $intent = $intents->createBankCheckout($invoice->business, $data, $checkout);
+
+        return response()->json(['data' => $this->publicIntent($intent)], 201);
+    }
+
+    /** Status of a bank payment started from this invoice's page (the page polls it). */
+    public function invoicePayment(string $token, string $intent): JsonResponse
+    {
+        $invoice = Invoice::where('public_token', $token)->firstOrFail();
+        $intent = PaymentIntent::where('invoice_id', $invoice->id)->where('channel', 'bank')->where('metadata->source', 'invoice_page')->findOrFail($intent);
+
+        return response()->json(['data' => $this->publicIntent($intent)]);
+    }
+
+    private function publicIntent(PaymentIntent $intent): array
+    {
+        $intent->loadMissing('payment');
+
+        return [
+            'id' => $intent->id,
+            'status' => $intent->status->value,
+            'amount' => $intent->amount,
+            'bank' => $intent->bankName(),
+            'account' => $intent->payer_account,
+            'failure_reason' => $intent->status->value === 'failed' ? $intent->failure_reason : null,
+            'receipt_url' => $intent->payment?->receipt_number ? $intent->payment->publicUrl() : null,
+        ];
+    }
+
+    private function bankCheckoutOpen(Invoice $invoice, PaymentIntentService $intents): bool
+    {
+        return in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::PartiallyPaid], true)
+            && $invoice->business?->canCollect()
+            && $intents->bankProvider() !== null;
+    }
+
     public function receipt(string $token): JsonResponse
     {
         $payment = Payment::where('public_token', $token)->whereNotNull('receipt_number')
@@ -80,7 +142,11 @@ class PublicDocumentController extends Controller
                 'paid_at' => $payment->paid_at?->toIso8601String(),
                 'method' => $payment->isManual()
                     ? (Payment::METHODS[$payment->channel] ?? 'Recorded payment')
-                    : ($payment->channel === 'bank' ? strtoupper($payment->provider).' Bank' : ($payment->operator?->label() ?? 'Mobile money')),
+                    : match (true) {
+                        $payment->channel === 'bank' => ($payment->details['bank'] ?? strtoupper($payment->provider)).' Bank',
+                        $payment->provider === 'azampay_billpay' => 'Azampay Bill Pay',
+                        default => $payment->operator?->label() ?? 'Mobile money',
+                    },
                 'reference' => $payment->isManual() ? ($payment->details['reference'] ?? null) : $payment->provider_reference,
                 'customer' => ['name' => $payment->customer?->name ?? $payment->payer_name],
                 // One line per invoice, even when the payment covered several of its instalments.

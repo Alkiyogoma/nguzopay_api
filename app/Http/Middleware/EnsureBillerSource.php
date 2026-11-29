@@ -2,14 +2,15 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\Collections\Billers\AzampayBiller;
 use App\Domain\Collections\Billers\StandardBillsResult;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Bank biller endpoints accept calls only from the bank's VPN addresses.
- * A refusal is answered in the bank's own format so its system can read it.
+ * Biller endpoints accept calls only from the caller's agreed addresses (bank VPN,
+ * Azampay). A refusal is answered in the caller's own format so its system can read it.
  */
 class EnsureBillerSource
 {
@@ -21,6 +22,7 @@ class EnsureBillerSource
             return response()->json(match ($biller) {
                 'nmb' => ['body' => (object) [], 'message' => 'Access denied.', 'statusCode' => 649],
                 'crdb' => StandardBillsResult::error(StandardBillsResult::INVALID_TOKEN, 'Access denied')->toArray(),
+                'azampay_billpay' => AzampayBiller::failure(AzampayBiller::UNAUTHORIZED, 'Access denied.'),
                 default => ['message' => 'Access denied.'],
             }, 403);
         }

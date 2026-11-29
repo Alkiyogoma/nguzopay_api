@@ -15,7 +15,14 @@ class PaymentResource extends JsonResource
             'id' => $this->id,
             'receipt_number' => $this->receipt_number,
             'manual' => $this->isManual(),
-            'method_label' => $this->isManual() ? (Payment::METHODS[$this->channel] ?? 'Manual') : null,
+            'method_label' => match (true) {
+                $this->isManual() => Payment::METHODS[$this->channel] ?? 'Manual',
+                // A bank-account debit through Azampay (D-032): name the payer's bank.
+                $this->channel === 'bank' && isset($this->details['bank']) => $this->details['bank'].' account',
+                // Paid with the control number on an Azampay channel (D-031).
+                $this->provider === 'azampay_billpay' => 'Azampay Bill Pay'.(isset($this->details['fsp_code']) ? ' · '.$this->details['fsp_code'] : ''),
+                default => null,
+            },
             'provider' => $this->provider,
             'provider_reference' => $this->provider_reference,
             'channel' => $this->channel,
