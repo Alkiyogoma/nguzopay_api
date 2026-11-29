@@ -21,6 +21,7 @@ class UserResource extends JsonResource
             'email_verified' => $this->email !== null && $this->email_verified_at !== null,
             'phone' => $this->phone,
             'phone_verified' => $this->hasVerifiedPhone(),
+            'region' => $this->region,
             'avatar_url' => $this->avatar_url,
             $this->mergeWhen($isSelf || $request->user()?->is_platform_admin, fn () => [
                 'has_password' => $this->hasPassword(),

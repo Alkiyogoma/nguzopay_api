@@ -9,6 +9,7 @@ use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Services\OtpService;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Platform\Services\AuditLogger;
+use App\Domain\Platform\Support\TanzaniaRegions;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use Illuminate\Http\JsonResponse;
@@ -40,7 +41,8 @@ class ProfileController extends Controller
             'name' => ['sometimes', 'required', 'string', 'max:120'],
             'email' => ['sometimes', 'nullable', 'email:rfc', 'max:190', Rule::unique('users', 'email')->ignore($user->id)],
             'avatar_url' => ['sometimes', 'nullable', 'url', 'max:500'],
-        ]);
+            'region' => ['sometimes', 'required', 'string', TanzaniaRegions::rule()],
+        ], ['region.in' => 'Choose a region from the list.']);
 
         if (array_key_exists('email', $data) && $data['email'] !== $user->email) {
             if ($data['email'] === null && $user->signInMethodCount() <= 1 && $user->hasPassword()) {

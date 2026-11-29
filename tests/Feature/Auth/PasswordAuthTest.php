@@ -24,16 +24,18 @@ class PasswordAuthTest extends TestCase
             'email' => 'Asha@Example.com',
             'password' => 'secret12345',
             'password_confirmation' => 'secret12345',
+            'region' => 'Mwanza',
         ]);
 
         $response->assertCreated()
             ->assertJsonPath('user.email', 'asha@example.com')
+            ->assertJsonPath('user.region', 'Mwanza')
             ->assertJsonPath('user.email_verified', false)
             ->assertJsonStructure(['token', 'expires_at']);
 
         $user = User::firstWhere('email', 'asha@example.com');
         Notification::assertSentTo($user, QueuedVerifyEmail::class);
-        $this->assertTrue(AuditLog::where('action', 'auth.registered')->exists());
+        $this->assertSame('Mwanza', AuditLog::where('action', 'auth.registered')->sole()->properties['region']);
 
         $this->withToken($response->json('token'))->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.name', 'Asha Mushi');
     }
@@ -43,8 +45,37 @@ class PasswordAuthTest extends TestCase
         User::factory()->create(['email' => 'taken@example.com']);
 
         $this->postJson('/api/v1/auth/register', [
-            'name' => 'X', 'email' => 'taken@example.com', 'password' => 'short', 'password_confirmation' => 'short',
+            'name' => 'X', 'email' => 'taken@example.com', 'password' => 'short', 'password_confirmation' => 'short', 'region' => 'Arusha',
         ])->assertUnprocessable()->assertJsonValidationErrors(['email', 'password']);
+    }
+
+    public function test_every_field_is_required_and_the_region_must_be_tanzanian(): void
+    {
+        $this->postJson('/api/v1/auth/register', [])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['name', 'email', 'password', 'password_confirmation', 'region'])
+            ->assertJsonPath('errors.region.0', 'Choose the region you are in.')
+            ->assertJsonPath('errors.password_confirmation.0', 'Type your password again to confirm it.');
+
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'Asha', 'email' => 'asha@example.com', 'password' => 'secret12345', 'password_confirmation' => 'secret12345', 'region' => 'Nairobi',
+        ])->assertJsonValidationErrors('region');
+        $this->assertSame(0, User::count());
+    }
+
+    public function test_users_without_a_region_can_add_it_and_admins_can_track_it(): void
+    {
+        $user = User::factory()->create(['region' => null]);
+        User::factory()->count(2)->create(['region' => 'Dodoma']);
+
+        $this->signIn($user);
+        $this->patchJson('/api/v1/me', ['region' => 'Kigoma'])->assertOk()->assertJsonPath('data.region', 'Kigoma');
+        $this->patchJson('/api/v1/me', ['region' => 'Atlantis'])->assertJsonValidationErrors('region');
+
+        $this->signIn(User::factory()->admin()->create(['region' => 'Dodoma']));
+        $this->getJson('/api/v1/admin/users?region=Dodoma')->assertOk()->assertJsonCount(3, 'data')
+            ->assertJsonPath('regions.0', ['region' => 'Dodoma', 'users' => 3]);
+        $this->getJson('/api/v1/admin/users?region=Kigoma')->assertJsonCount(1, 'data');
     }
 
     public function test_login_and_logout(): void

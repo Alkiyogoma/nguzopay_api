@@ -18,10 +18,25 @@ class UserController extends Controller
                     ->where('name', 'like', "%{$term}%")
                     ->orWhere('email', 'like', "%{$term}%")
                     ->orWhere('phone', 'like', '%'.preg_replace('/\D/', '', $term).'%')))
+                ->when($request->query('region'), fn ($q, $region) => $region === 'none'
+                    ? $q->whereNull('region')
+                    : $q->where('region', $region))
                 ->with('socialAccounts', 'memberships')
                 ->latest()
                 ->paginate(25)
-        );
+        )->additional(['regions' => $this->regionCounts()]);
+    }
+
+    /** Sign-ups per region, most first; users without a region are counted as "Not set". */
+    private function regionCounts(): array
+    {
+        return User::query()
+            ->selectRaw('region, count(*) as users')
+            ->groupBy('region')
+            ->orderByDesc('users')
+            ->get()
+            ->map(fn ($r) => ['region' => $r->region, 'users' => (int) $r->users])
+            ->all();
     }
 
     public function show(User $user): UserResource

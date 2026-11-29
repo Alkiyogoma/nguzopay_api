@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Auth;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Services\SessionIssuer;
 use App\Domain\Platform\Services\AuditLogger;
+use App\Domain\Platform\Support\TanzaniaRegions;
 use App\Http\Controllers\Controller;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\JsonResponse;
@@ -29,17 +30,27 @@ class PasswordAuthController extends Controller
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email:rfc', 'max:190', 'unique:users,email'],
             'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()],
+            'password_confirmation' => ['required', 'string'],
+            'region' => ['required', 'string', TanzaniaRegions::rule()],
             'device_name' => ['nullable', 'string', 'max:100'],
+        ], [
+            'name.required' => 'Enter your full name.',
+            'email.required' => 'Enter your email address.',
+            'password.required' => 'Choose a password.',
+            'password_confirmation.required' => 'Type your password again to confirm it.',
+            'region.required' => 'Choose the region you are in.',
+            'region.in' => 'Choose a region from the list.',
         ]);
 
         $user = User::create([
             'name' => $data['name'],
             'email' => $data['email'],
+            'region' => $data['region'],
             'password' => $data['password'],
         ]);
 
         event(new Registered($user)); // sends the verification email
-        $this->audit->record('auth.registered', $user, ['method' => 'password'], actor: $user);
+        $this->audit->record('auth.registered', $user, ['method' => 'password', 'region' => $user->region], actor: $user);
 
         return $this->sessionResponse($this->sessions->issue($user, 'password', $data['device_name'] ?? null), 201);
     }
