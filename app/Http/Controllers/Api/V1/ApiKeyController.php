@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\Business\Models\Business;
 use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Developers\Services\ApiKeyService;
+use App\Domain\Identity\Services\StepUp;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ApiKeyResource;
 use Carbon\CarbonImmutable;
@@ -27,7 +28,7 @@ class ApiKeyController extends Controller
         ]);
     }
 
-    public function store(Request $request, Business $business): JsonResponse
+    public function store(Request $request, Business $business, StepUp $stepUp): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
         $data = $request->validate([
@@ -36,6 +37,7 @@ class ApiKeyController extends Controller
             'scopes.*' => ['string', Rule::in(array_keys(ApiKey::SCOPES))],
             'expires_in_days' => ['nullable', 'integer', Rule::in([30, 90, 180, 365])],
         ]);
+        $stepUp->confirm($request, $request->user(), 'api_keys.create');
 
         [$key, $secret] = $this->keys->create(
             $business, $data['name'], $data['scopes'],

@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -64,6 +66,19 @@ class AppServiceProvider extends ServiceProvider
         ]);
 
         // Outgoing SMS jobs stay below DarSMS's 180 requests/min per API key.
+        // Step-up SMS codes go to the signed-in user's own phone: limit per user, not per input.
+        RateLimiter::for('step-up-code', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by('user:'.$request->user()?->getKey()),
+            Limit::perHour(10)->by('ip:'.$request->ip()),
+        ]);
+
+        // Portal sessions end after a quiet spell, not only at their fixed expiry (D-035).
+        Sanctum::authenticateAccessTokensUsing(function (PersonalAccessToken $token, bool $isValid): bool {
+            $idle = (int) config('nguzopay.auth.idle_timeout_minutes');
+
+            return $isValid && ($idle <= 0 || ! $token->last_used_at || $token->last_used_at->gt(now()->subMinutes($idle)));
+        });
+
         RateLimiter::for('darsms', fn () => Limit::perMinute(150));
 
         // Provider callbacks: generous, but bounded per source IP.

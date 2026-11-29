@@ -27,7 +27,14 @@ class SessionIssuer
      */
     public function begin(User $user, string $method, ?string $deviceName = null, ?string $ip = null): array
     {
-        if ($user->two_factor_enabled && $user->hasVerifiedPhone()) {
+        if ($user->two_factor_enabled && ! $user->hasVerifiedPhone()) {
+            // Fail closed: never let a missing phone quietly turn two-step sign-in into one step.
+            $this->audit->record('auth.two_factor_unavailable', $user, ['method' => $method], actor: $user);
+
+            throw ValidationException::withMessages(['email' => 'Two-step verification is on, but this account has no verified phone. Contact NguzoPay support.']);
+        }
+
+        if ($user->two_factor_enabled) {
             $challenge = Str::random(48);
 
             Cache::put(

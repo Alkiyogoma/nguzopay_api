@@ -64,7 +64,7 @@ class ProfileTest extends TestCase
         Notification::fake();
         $this->signIn();
 
-        $this->patchJson('/api/v1/me', ['email' => 'new@example.com'])
+        $this->patchJson('/api/v1/me', ['confirm_password' => 'password123', 'email' => 'new@example.com'])
             ->assertOk()->assertJsonPath('data.email', 'new@example.com')->assertJsonPath('data.email_verified', false);
     }
 }

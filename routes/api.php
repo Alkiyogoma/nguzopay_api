@@ -123,6 +123,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::post('phone', 'requestPhone')->middleware('throttle:otp')->name('phone.request');
             Route::post('phone/verify', 'verifyPhone')->middleware('throttle:auth')->name('phone.verify');
             Route::put('two-factor', 'twoFactor')->name('two-factor');
+            Route::post('step-up/code', 'stepUpCode')->middleware('throttle:step-up-code')->name('step-up.code');
             Route::delete('social/{provider}', 'unlink')->whereIn('provider', ['google', 'github'])->name('social.unlink');
             Route::get('sessions', 'sessions')->name('sessions');
             Route::delete('sessions/{token}', 'revokeSession')->whereNumber('token')->name('sessions.revoke');

@@ -7,6 +7,7 @@ use App\Http\Middleware\EnsureNmbToken;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\EnsureTwoFactorEnabled;
 use App\Http\Middleware\LogBillerCall;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -29,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'biller.log' => LogBillerCall::class,
             'api.key' => AuthenticateApiKey::class,
         ]);
+        $middleware->append(SecurityHeaders::class);
         // The Next.js portal proxies API calls and forwards the client IP, so
         // rate limits and audit logs see the real user, not the proxy.
         $middleware->trustProxies(at: array_filter(explode(',', (string) env('TRUSTED_PROXIES', '127.0.0.1,::1'))));

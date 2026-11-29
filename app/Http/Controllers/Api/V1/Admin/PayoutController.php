@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Domain\Identity\Services\StepUp;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
 use App\Http\Controllers\Controller;
@@ -23,9 +24,10 @@ class PayoutController extends Controller
         return new PayoutResource($this->payouts->markProcessing($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
     }
 
-    public function complete(Request $request, Payout $payout): PayoutResource
+    public function complete(Request $request, Payout $payout, StepUp $stepUp): PayoutResource
     {
         $data = $request->validate(['external_reference' => ['required', 'string', 'max:100']]);
+        $stepUp->confirm($request, $request->user(), 'admin.payouts.complete');
 
         return new PayoutResource($this->payouts->complete($payout, $data['external_reference'], $request->user())->load('business', 'requestedBy', 'processedBy'));
     }
@@ -37,8 +39,10 @@ class PayoutController extends Controller
     }
 
     /** Send the payout through Azampay instead of by hand (D-033). */
-    public function sendAzampay(Request $request, Payout $payout): PayoutResource
+    public function sendAzampay(Request $request, Payout $payout, StepUp $stepUp): PayoutResource
     {
+        $stepUp->confirm($request, $request->user(), 'admin.payouts.send_azampay');
+
         return new PayoutResource($this->payouts->sendViaAzampay($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
     }
 

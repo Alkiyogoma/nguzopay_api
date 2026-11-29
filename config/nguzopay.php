@@ -14,6 +14,11 @@ return [
         'two_factor_challenge_ttl_minutes' => 10,
         'oauth_state_ttl_minutes' => 10,
         'oauth_exchange_ttl_seconds' => 120,
+        // A portal session unused for this long is signed out (D-035). 0 turns it off.
+        'idle_timeout_minutes' => (int) env('AUTH_IDLE_TIMEOUT_MINUTES', 120),
+        // Wrong password/SMS confirmations before sensitive actions are paused (D-035).
+        'step_up_max_attempts' => 5,
+        'step_up_decay_minutes' => 15,
     ],
 
     'otp' => [

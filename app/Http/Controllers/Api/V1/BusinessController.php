@@ -86,7 +86,7 @@ class BusinessController extends Controller
             'tin' => ['nullable', 'regex:/^\d{3}-?\d{3}-?\d{3}$/'],
             'vrn' => ['nullable', 'string', 'max:20'],
             'email' => ['nullable', 'email:rfc', 'max:190'],
-            'website' => ['nullable', 'url', 'max:190'],
+            'website' => ['nullable', 'url:http,https', 'max:190'],
             'region' => ['nullable', 'string', 'max:60'],
             'district' => ['nullable', 'string', 'max:60'],
             'physical_address' => ['nullable', 'string', 'max:255'],

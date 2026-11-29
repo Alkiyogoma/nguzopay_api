@@ -64,14 +64,23 @@ class PasswordAuthController extends Controller
         ]);
 
         $user = User::where('email', Str::lower($data['email']))->first();
+        // Always run one bcrypt check, so response time does not reveal whether the email has an account.
+        $valid = Hash::check($data['password'], $user?->password ?? self::dummyHash());
 
-        if (! $user || ! $user->password || ! Hash::check($data['password'], $user->password)) {
+        if (! $user || ! $user->password || ! $valid) {
             $this->audit->record('auth.login_failed', $user, ['method' => 'password', 'email' => $data['email']], actor: $user);
 
             throw ValidationException::withMessages(['email' => 'These credentials do not match our records.']);
         }
 
         return $this->sessionResponse($this->sessions->begin($user, 'password', $data['device_name'] ?? null, $request->ip()));
+    }
+
+    private static function dummyHash(): string
+    {
+        static $hash = null;
+
+        return $hash ??= Hash::make(Str::random(32));
     }
 
     public function logout(Request $request): JsonResponse

@@ -33,7 +33,7 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
 
     private function withdraw(array $data = [])
     {
-        return $this->postJson($this->url('payouts'), $data + [
+        return $this->postJson($this->url('payouts'), $data + ['confirm_password' => 'password123',
             'amount' => 30_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha Mussa', 'recipient_account' => '0689000809', 'narration' => 'Weekly withdrawal',
         ]);
     }
@@ -58,8 +58,8 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
         $this->signIn(User::factory()->admin()->withTwoFactor()->create());
         $this->getJson('/api/v1/admin/payouts')->assertOk()->assertJsonPath('data.0.recipient_account', '255689000809');
         $this->postJson("/api/v1/admin/payouts/{$payout['id']}/processing")->assertJsonPath('data.status', 'processing');
-        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", [])->assertJsonValidationErrors('external_reference');
-        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", ['external_reference' => 'AIRTEL-TX-1'])->assertJsonPath('data.status', 'completed');
+        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", ['confirm_password' => 'password123'])->assertJsonValidationErrors('external_reference');
+        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", ['confirm_password' => 'password123', 'external_reference' => 'AIRTEL-TX-1'])->assertJsonPath('data.status', 'completed');
         $this->postJson("/api/v1/admin/payouts/{$payout['id']}/fail", ['reason' => 'x'])->assertJsonValidationErrors('status');
 
         // The ledger now owes the merchant only what is left.
@@ -107,7 +107,7 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
     {
         $this->collect(40_000);
 
-        $res = $this->postJson($this->url('api-keys'), ['name' => 'School ERP', 'scopes' => ['balance:read', 'payments:read', 'payments:write'], 'expires_in_days' => 90])->assertCreated();
+        $res = $this->postJson($this->url('api-keys'), ['confirm_password' => 'password123', 'name' => 'School ERP', 'scopes' => ['balance:read', 'payments:read', 'payments:write'], 'expires_in_days' => 90])->assertCreated();
         $secret = $res->json('secret');
         $this->assertStringStartsWith('np_sk_', $secret);
         $this->assertSame(substr($secret, 0, 14), $res->json('data.prefix'));
@@ -170,7 +170,7 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
 
         $payout = $this->withdraw(['amount' => 20_000])->json('data');
         $this->signIn(User::factory()->admin()->withTwoFactor()->create());
-        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", ['external_reference' => 'TX-9'])->assertOk();
+        $this->postJson("/api/v1/admin/payouts/{$payout['id']}/complete", ['confirm_password' => 'password123', 'external_reference' => 'TX-9'])->assertOk();
 
         $admin = $this->getJson('/api/v1/admin/overview?period=7d')->assertOk()->json('data');
         $this->assertSame(['amount' => 50_000, 'count' => 1], $admin['cards']['payments']);

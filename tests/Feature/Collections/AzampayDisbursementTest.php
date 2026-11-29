@@ -43,7 +43,7 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $customer = $this->customer();
         $intent = $this->requestPayment(['customer_id' => $customer['id'], 'amount' => 50_000])->json('data');
         $this->simulate($intent['id'])->assertOk();
-        $id = $this->postJson($this->url('payouts'), [
+        $id = $this->postJson($this->url('payouts'), ['confirm_password' => 'password123',
             'amount' => 30_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha Mussa', 'recipient_account' => $phone,
         ])->assertCreated()->json('data.id');
 
@@ -77,7 +77,7 @@ class AzampayDisbursementTest extends CollectionsTestCase
         ]);
 
         $this->getJson("/api/v1/admin/payouts/{$payout->id}")->assertJsonPath('data.azampay_blocked', null);
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertOk()
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertOk()
             ->assertJsonPath('data.status', 'processing')->assertJsonPath('data.rail', 'azampay')
             ->assertJsonPath('data.rail_state', 'sent')->assertJsonPath('data.provider_reference', 'pg-1');
 
@@ -113,12 +113,12 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $payout = $this->payout();
         $this->fake(['api-disbursement-sandbox.azampay.co.tz/*' => Http::response(['success' => false, 'message' => 'Invalid BankName.', 'status' => 400], 400)]);
 
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertOk()
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertOk()
             ->assertJsonPath('data.status', 'requested')->assertJsonPath('data.rail', null)
             ->assertJsonPath('data.rail_message', 'Azampay: Invalid BankName.');
 
         // Still payable by hand.
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/complete", ['external_reference' => 'BY-HAND-1'])->assertJsonPath('data.status', 'completed');
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/complete", ['confirm_password' => 'password123', 'external_reference' => 'BY-HAND-1'])->assertJsonPath('data.status', 'completed');
     }
 
     public function test_timeout_and_duplicate_keep_it_locked_and_never_resend(): void
@@ -126,9 +126,9 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $payout = $this->payout();
         $this->fake(['api-disbursement-sandbox.azampay.co.tz/api/v1/azampay/disburse' => fn () => throw new ConnectionException('timeout')]);
 
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertJsonPath('data.status', 'processing')->assertJsonPath('data.rail_state', 'ambiguous');
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertJsonPath('data.status', 'processing')->assertJsonPath('data.rail_state', 'ambiguous');
         // It can't be sent again while it is processing.
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertJsonValidationErrors('status');
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertJsonValidationErrors('status');
 
         // The callback brings the pgReferenceId; status confirms failure → the money is withdrawable again.
         $this->fake(['api-disbursement-sandbox.azampay.co.tz/api/v1/azampay/transactionstatus*' => Http::response(['data' => ['status' => 'failure', 'message' => 'Wallet limit reached'], 'success' => true])]);
@@ -147,7 +147,7 @@ class AzampayDisbursementTest extends CollectionsTestCase
             ->push(['success' => true, 'message' => 'Request expired', 'status' => 400], 402)
             ->push(['success' => false, 'message' => 'Duplicate External Reference Id', 'statusCode' => 400], 403)]);
 
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])
             ->assertJsonPath('data.status', 'processing')->assertJsonPath('data.rail_state', 'duplicate');
         Http::assertSentCount(3); // token + two disburse calls
     }
@@ -158,7 +158,7 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $this->fake([]);
 
         $this->getJson("/api/v1/admin/payouts/{$payout->id}")->assertJsonPath('data.azampay_blocked', 'Azampay pays Airtel Money, Mixx by Yas and AzamPesa wallets only.');
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertJsonValidationErrors('payout');
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertJsonValidationErrors('payout');
 
         config(['nguzopay.payments.azampay.disbursement.checksum_public_key' => null]);
         $this->assertStringContainsString('checksum key', app(AzampayDisbursement::class)->cannotSend(tap($payout)->forceFill(['operator' => 'airtel'])));
@@ -194,7 +194,7 @@ class AzampayDisbursementTest extends CollectionsTestCase
             'api-disbursement-sandbox.azampay.co.tz/api/v1/azampay/disburse' => Http::response(['pgReferenceId' => 'pg-1', 'success' => true]),
             'api-disbursement-sandbox.azampay.co.tz/api/v1/azampay/transactionstatus*' => Http::response(['data' => ['status' => 'success'], 'success' => true]),
         ]);
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay")->assertOk();
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertOk();
 
         $this->getJson('/api/v1/admin/payouts?rail=azampay')->assertJsonCount(1, 'data')->assertJsonPath('data.0.rail', 'azampay');
         $this->getJson('/api/v1/admin/payouts?rail=manual')->assertJsonCount(0, 'data');

@@ -35,7 +35,7 @@ class SettlementSweepTest extends CollectionsTestCase
 
     private function setAccount(array $data = [])
     {
-        return $this->putJson($this->url('payouts/settlement-account'), $data + [
+        return $this->putJson($this->url('payouts/settlement-account'), $data + ['confirm_password' => 'password123',
             'channel' => 'bank', 'bank_name' => 'CRDB Bank', 'recipient_name' => 'Nguzo Academy Ltd', 'recipient_account' => '0150123456789',
         ]);
     }
@@ -64,7 +64,7 @@ class SettlementSweepTest extends CollectionsTestCase
         $this->postJson($this->url("payouts/{$payout->id}/cancel"))->assertJsonValidationErrors('status');
 
         $this->signIn(User::factory()->admin()->withTwoFactor()->create());
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/complete", ['external_reference' => 'CRDB-EFT-77'])->assertOk()->assertJsonPath('data.kind', 'settlement');
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/complete", ['confirm_password' => 'password123', 'external_reference' => 'CRDB-EFT-77'])->assertOk()->assertJsonPath('data.kind', 'settlement');
 
         $settlement->refresh();
         $this->assertSame(['paid', 'CRDB-EFT-77'], [$settlement->status, $settlement->payout_reference]);
@@ -78,7 +78,7 @@ class SettlementSweepTest extends CollectionsTestCase
         $this->setAccount();
         $this->collect(80_000);
         // The merchant withdraws 50,000 by hand before the cut-off.
-        $this->postJson($this->url('payouts'), ['amount' => 50_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha', 'recipient_account' => '0689000809'])->assertCreated();
+        $this->postJson($this->url('payouts'), ['confirm_password' => 'password123', 'amount' => 50_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha', 'recipient_account' => '0689000809'])->assertCreated();
 
         $this->close();
         $sweep = Payout::where('kind', 'settlement')->sole();
@@ -87,7 +87,7 @@ class SettlementSweepTest extends CollectionsTestCase
         // Everything already withdrawn: the settlement is covered, no payout.
         Carbon::setTestNow(Carbon::parse('2026-12-02 09:00', 'Africa/Dar_es_Salaam'));
         $this->collect(20_000);
-        $this->postJson($this->url('payouts'), ['amount' => 20_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha', 'recipient_account' => '0689000809'])->assertCreated();
+        $this->postJson($this->url('payouts'), ['confirm_password' => 'password123', 'amount' => 20_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha', 'recipient_account' => '0689000809'])->assertCreated();
         $this->artisan('nguzopay:settlements:close', ['--date' => '2026-12-02'])->assertSuccessful();
 
         $this->assertSame('covered', Settlement::whereDate('settlement_date', '2026-12-02')->sole()->status);

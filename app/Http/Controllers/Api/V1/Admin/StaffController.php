@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Domain\Identity\Models\User;
+use App\Domain\Identity\Services\StepUp;
 use App\Domain\Platform\Models\AuditLog;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Http\Controllers\Controller;
@@ -41,12 +42,13 @@ class StaffController extends Controller
         ]);
     }
 
-    public function store(Request $request, AuditLogger $audit): JsonResponse
+    public function store(Request $request, AuditLogger $audit, StepUp $stepUp): JsonResponse
     {
         $data = $request->validate([
             'email' => ['required', 'email'],
             'reason' => ['required', 'string', 'max:500'],
         ]);
+        $stepUp->confirm($request, $request->user(), 'admin.staff.grant');
 
         $user = User::where('email', mb_strtolower($data['email']))->first();
         if (! $user) {

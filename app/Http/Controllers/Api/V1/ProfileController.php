@@ -7,6 +7,7 @@ use App\Domain\Identity\Enums\OtpPurpose;
 use App\Domain\Identity\Enums\SocialProvider;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Services\OtpService;
+use App\Domain\Identity\Services\StepUp;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Domain\Platform\Support\TanzaniaRegions;
@@ -25,6 +26,7 @@ class ProfileController extends Controller
     public function __construct(
         private readonly OtpService $otp,
         private readonly AuditLogger $audit,
+        private readonly StepUp $stepUp,
     ) {}
 
     public function show(Request $request): UserResource
@@ -40,7 +42,7 @@ class ProfileController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:120'],
             'email' => ['sometimes', 'nullable', 'email:rfc', 'max:190', Rule::unique('users', 'email')->ignore($user->id)],
-            'avatar_url' => ['sometimes', 'nullable', 'url', 'max:500'],
+            'avatar_url' => ['sometimes', 'nullable', 'url:https', 'max:500'],
             'region' => ['sometimes', 'required', 'string', TanzaniaRegions::rule()],
         ], ['region.in' => 'Choose a region from the list.']);
 
@@ -48,6 +50,8 @@ class ProfileController extends Controller
             if ($data['email'] === null && $user->signInMethodCount() <= 1 && $user->hasPassword()) {
                 throw ValidationException::withMessages(['email' => 'Add another way to sign in before removing your email.']);
             }
+            // The email resets the password, so changing it needs the user, not just their session.
+            $this->stepUp->confirm($request, $user, 'profile.email');
             $user->email_verified_at = null;
         }
 
@@ -79,11 +83,14 @@ class ProfileController extends Controller
             throw ValidationException::withMessages(['password' => 'Add an email address first: you sign in with email and password.']);
         }
 
+        // Setting a first password adds a way in: an SMS-only account confirms with a code.
+        if (! $user->hasPassword()) {
+            $this->stepUp->confirm($request, $user, 'profile.password');
+        }
+
         $user->forceFill(['password' => $data['password']])->save();
 
-        // Sign out every other device.
-        $current = $user->currentAccessToken();
-        $user->tokens()->when($current?->id, fn ($q) => $q->where('id', '!=', $current->id))->delete();
+        $this->signOutOtherDevices($user);
 
         $this->audit->record('profile.password_changed', $user);
 
@@ -110,6 +117,12 @@ class ProfileController extends Controller
         $phone = $this->phone($request);
         $request->validate(['code' => ['required', 'string']]);
 
+        // Replacing a verified phone moves the second factor: confirm it is the user first.
+        $changing = $user->hasVerifiedPhone() && $user->phone !== $phone;
+        if ($changing) {
+            $this->stepUp->confirm($request, $user, 'profile.phone');
+        }
+
         $otp = $this->otp->verify($phone, OtpPurpose::VerifyPhone, $request->input('code'));
 
         if ($otp->user_id !== $user->id) {
@@ -121,7 +134,10 @@ class ProfileController extends Controller
         }
 
         $user->forceFill(['phone' => $phone, 'phone_verified_at' => now()])->save();
-        $this->audit->record('profile.phone_verified', $user);
+        if ($changing) {
+            $this->signOutOtherDevices($user);
+        }
+        $this->audit->record('profile.phone_verified', $user, ['changed' => $changing]);
 
         return $this->show($request);
     }
@@ -138,6 +154,11 @@ class ProfileController extends Controller
             throw ValidationException::withMessages(['password' => 'Your password is incorrect.']);
         }
 
+        // Without a password, turning two-step off needs a code from the phone.
+        if (! $user->hasPassword() && ! $data['enabled']) {
+            $this->stepUp->confirm($request, $user, 'profile.two_factor_disabled');
+        }
+
         if (! $data['enabled'] && $this->twoFactorRequired($user)) {
             throw ValidationException::withMessages(['enabled' => 'Your role requires two-step verification, so it cannot be turned off. Contact NguzoPay support if you lost your phone.']);
         }
@@ -150,10 +171,27 @@ class ProfileController extends Controller
             throw ValidationException::withMessages(['enabled' => 'Set a password or link Google/GitHub first, so SMS is your second step, not your only one.']);
         }
 
+        $turnedOn = $data['enabled'] && ! $user->two_factor_enabled;
         $user->forceFill(['two_factor_enabled' => $data['enabled']])->save();
+        // Sessions opened before two-step was on never passed it: sign them out.
+        if ($turnedOn) {
+            $this->signOutOtherDevices($user);
+        }
         $this->audit->record($data['enabled'] ? 'profile.two_factor_enabled' : 'profile.two_factor_disabled', $user);
 
         return $this->show($request);
+    }
+
+    /** Sends the SMS code that confirms a sensitive action for accounts without a password. */
+    public function stepUpCode(Request $request): JsonResponse
+    {
+        return response()->json(['message' => 'Code sent.', ...$this->stepUp->sendCode($request->user(), $request->ip())]);
+    }
+
+    private function signOutOtherDevices(User $user): void
+    {
+        $current = $user->currentAccessToken();
+        $user->tokens()->when($current?->id, fn ($q) => $q->where('id', '!=', $current->id))->delete();
     }
 
     /** Owners, admins, finance staff (any active business) and platform admins must keep 2FA on. */

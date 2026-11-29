@@ -10,4 +10,6 @@ enum OtpPurpose: string
     case VerifyPhone = 'verify_phone';
     /** Second factor after password, Google or GitHub sign-in. */
     case TwoFactor = 'two_factor';
+    /** Re-confirming identity before a sensitive action (withdrawal, payout account, API key, sign-in change). */
+    case StepUp = 'step_up';
 }

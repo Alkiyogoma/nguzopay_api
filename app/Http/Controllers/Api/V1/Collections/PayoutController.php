@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Collections;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Reports\PayoutsReport;
+use App\Domain\Identity\Services\StepUp;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
 use App\Domain\Payouts\Services\PayoutService;
@@ -36,7 +37,7 @@ class PayoutController extends Controller
         return response()->json(['data' => $this->payouts->balance($business)]);
     }
 
-    public function store(Request $request, Business $business): JsonResponse
+    public function store(Request $request, Business $business, StepUp $stepUp): JsonResponse
     {
         $this->authorize('requestPayouts', $business);
 
@@ -51,6 +52,7 @@ class PayoutController extends Controller
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        $stepUp->confirm($request, $request->user(), 'payouts.request');
 
         $payout = $this->payouts->request($business, $data, $request->user());
 
@@ -65,7 +67,7 @@ class PayoutController extends Controller
         return response()->json(['data' => $this->account($business->settlementAccount)]);
     }
 
-    public function updateSettlementAccount(Request $request, Business $business): JsonResponse
+    public function updateSettlementAccount(Request $request, Business $business, StepUp $stepUp): JsonResponse
     {
         $this->authorize('requestPayouts', $business);
         $data = $request->validate([
@@ -75,6 +77,7 @@ class PayoutController extends Controller
             'recipient_name' => ['required', 'string', 'max:150'],
             'recipient_account' => ['required', 'string', 'max:40'],
         ]);
+        $stepUp->confirm($request, $request->user(), 'payouts.settlement_account');
 
         return response()->json(['data' => $this->account($this->payouts->setSettlementAccount($business, $data, $request->user())->load('updater'))]);
     }

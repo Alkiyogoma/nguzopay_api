@@ -143,10 +143,10 @@ class AdminPanelTest extends CollectionsTestCase
         $me = $this->signIn(User::factory()->admin()->withTwoFactor()->create());
         $newcomer = User::factory()->create(['email' => 'neema@nguzo.test']);
 
-        $this->postJson('/api/v1/admin/staff', ['email' => 'nobody@nguzo.test', 'reason' => 'Ops'])->assertJsonValidationErrors('email');
-        $this->postJson('/api/v1/admin/staff', ['email' => 'Neema@nguzo.test', 'reason' => 'Joins ops'])->assertCreated();
+        $this->postJson('/api/v1/admin/staff', ['confirm_password' => 'password123', 'email' => 'nobody@nguzo.test', 'reason' => 'Ops'])->assertJsonValidationErrors('email');
+        $this->postJson('/api/v1/admin/staff', ['confirm_password' => 'password123', 'email' => 'Neema@nguzo.test', 'reason' => 'Joins ops'])->assertCreated();
         $this->assertTrue($newcomer->fresh()->is_platform_admin);
-        $this->postJson('/api/v1/admin/staff', ['email' => 'neema@nguzo.test', 'reason' => 'Again'])->assertJsonValidationErrors('email');
+        $this->postJson('/api/v1/admin/staff', ['confirm_password' => 'password123', 'email' => 'neema@nguzo.test', 'reason' => 'Again'])->assertJsonValidationErrors('email');
 
         $this->getJson('/api/v1/admin/staff')->assertOk()->assertJsonCount(2, 'data');
 
