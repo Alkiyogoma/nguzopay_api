@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
@@ -33,14 +34,16 @@ class DisbursementCallbackController extends Controller
         $claimed = strtolower(trim((string) ($data['status'] ?? '')));
 
         try {
-            $event = InboundEvent::create([
+            // Own transaction (a savepoint when nested): on PostgreSQL a failed insert would
+            // otherwise abort any surrounding transaction, not just this statement.
+            $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => self::PROVIDER,
                 'event_key' => $pgReference !== '' || $reference !== '' ? mb_substr(($pgReference ?: $reference).':'.$claimed, 0, 190) : null,
                 'event_type' => 'disbursement.'.($claimed ?: 'unknown'),
                 'signature_ok' => false, // unsigned by design; confirmed through the status endpoint
                 'payload' => $data,
                 'ip_address' => $request->ip(),
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             return response()->json(['status' => 'duplicate']);
         }

@@ -4,7 +4,6 @@ namespace Tests\Feature\Collections;
 
 use App\Domain\Identity\Models\User;
 use App\Domain\Ledger\Models\LedgerEntry;
-use App\Domain\Ledger\Models\LedgerLine;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Rails\AzampayDisbursement;
 use App\Domain\Payouts\Services\PayoutService;
@@ -99,12 +98,13 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $callback = ['initiatorReferenceId' => $payout->reference, 'pgReferenceId' => 'pg-1', 'fspReferenceId' => 'FAKE', 'amount' => '30000', 'status' => 'success', 'message' => 'ok', 'operator' => 'Airtel'];
         $this->postJson('/api/v1/webhooks/azampay-disburse', $callback)->assertOk()->assertJsonPath('status', 'pending');
         $this->assertSame('processing', $payout->refresh()->status);
-        $this->assertSame(0, LedgerLine::where('description', 'like', "%{$payout->reference}%")->count());
+        $this->assertSame(0, LedgerEntry::where(['source_type' => 'Payout', 'source_id' => $payout->id, 'kind' => 'payout'])->count());
 
         // The scheduled check asks again; now Azampay confirms.
         $this->travel(3)->minutes();
         $this->artisan('nguzopay:payouts:check-azampay')->assertOk();
         $this->assertSame(['completed', 'AIRTEL-77'], [$payout->refresh()->status, $payout->external_reference]);
+        $this->assertSame(1, LedgerEntry::where(['source_type' => 'Payout', 'source_id' => $payout->id, 'kind' => 'payout'])->count());
         $this->assertLedgerBalanced();
     }
 

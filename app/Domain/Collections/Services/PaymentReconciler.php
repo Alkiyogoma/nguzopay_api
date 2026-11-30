@@ -9,6 +9,7 @@ use App\Domain\Collections\Providers\InitiationResult;
 use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Collections\Providers\RecoverableProvider;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -94,14 +95,16 @@ class PaymentReconciler
         }
 
         try {
-            $event = InboundEvent::create([
+            // Own transaction (a savepoint when nested): on PostgreSQL a failed insert would
+            // otherwise abort any surrounding transaction, not just this statement.
+            $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => $attempt->provider,
                 'event_key' => mb_substr($notification->eventKey, 0, 190),
                 'event_type' => $notification->eventType,
                 'signature_ok' => true, // authenticated pull from the provider's API
                 'payload' => $notification->payload,
                 'payment_attempt_id' => $attempt->id,
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             return false;
         }

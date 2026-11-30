@@ -9,6 +9,7 @@ use App\Domain\Collections\Providers\ProviderRegistry;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Provider webhook intake: verify, store, de-duplicate, acknowledge, then
@@ -44,14 +45,16 @@ class WebhookIngestor
         }
 
         try {
-            $event = InboundEvent::create([
+            // Own transaction (a savepoint when nested): on PostgreSQL a failed insert would
+            // otherwise abort any surrounding transaction, not just this statement.
+            $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => $provider,
                 'event_key' => mb_substr($notification->eventKey, 0, 190),
                 'event_type' => $notification->eventType,
                 'signature_ok' => true,
                 'payload' => $payload,
                 'ip_address' => $request->ip(),
-            ]);
+            ]));
         } catch (UniqueConstraintViolationException) {
             return ['status' => 'duplicate', 'http' => 200];
         }

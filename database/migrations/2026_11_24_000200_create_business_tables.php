@@ -14,7 +14,9 @@ return new class extends Migration
             // 4-digit merchant code used in control numbers: NP + code + sequence + check digit.
             $table->string('code', 4)->unique();
             // Aggregators (e.g. OnFika) own sub-businesses.
-            $table->foreignUlid('parent_id')->nullable()->constrained('businesses')->nullOnDelete();
+            // Self-reference: the constraint is added below, once the primary key exists (PostgreSQL
+            // adds the key after in-table foreign keys, so constraining it here fails there).
+            $table->ulid('parent_id')->nullable()->index();
             $table->string('type', 20);
             $table->string('legal_name');
             $table->string('trading_name')->nullable();
@@ -42,6 +44,10 @@ return new class extends Migration
             $table->text('rejection_reason')->nullable();
             $table->timestamps();
             $table->softDeletes();
+        });
+
+        Schema::table('businesses', function (Blueprint $table) {
+            $table->foreign('parent_id')->references('id')->on('businesses')->nullOnDelete();
         });
 
         // Staff: a user's role in a business.
