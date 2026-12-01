@@ -1,43 +1,68 @@
 #!/usr/bin/env bash
-# Deploy the NguzoPay API. Run as the nguzopay user on the server:
-#   /srv/nguzopay/bin/deploy-api.sh v1.2.0      deploy a tag (or commit)
-#   /srv/nguzopay/bin/deploy-api.sh --rollback  switch back to the previous release (does NOT undo migrations)
+# Deploy the NguzoPay API in place, in /var/www/nguzopay_api. Run as root:
+#   sudo nguzopay-deploy-api v1.2.0      deploy a tag
+#   sudo nguzopay-deploy-api --rollback  go back to the tag deployed before (code only: migrations are NOT undone)
+# Git runs as root, with the GitHub access root already has on this server. Composer and artisan run
+# as the nguzopay user. If any step fails, the previous tag is put back and the API comes back up.
 set -Eeuo pipefail
-# Clones over the SSH host alias set up in deployment.md B7 (one read-only deploy key per repo).
-BASE=/srv/nguzopay/api
-REPO=${API_REPO:-git@github-api:Alkiyogoma/nguzopay_api.git}
-KEEP=5
+APP=${API_DIR:-/var/www/nguzopay_api}
+RUN_AS=nguzopay
+as_app()  { sudo -u "$RUN_AS" -H "$@"; }
+artisan() { as_app php "$APP/artisan" "$@"; }
 
-switch() { ln -sfn "$1" "$BASE/current.new" && mv -Tf "$BASE/current.new" "$BASE/current"
-           sudo -n /usr/bin/systemctl reload php8.3-fpm
-           php "$BASE/current/artisan" horizon:terminate || true     # systemd starts it again on the new code
-           echo "Live: $(cat "$BASE/current/REVISION")"; }
+[[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
+cd "$APP"
+git config --global --get-all safe.directory 2>/dev/null | grep -qx "$APP" || git config --global --add safe.directory "$APP"
 
 if [[ ${1:-} == --rollback ]]; then
-  PREV=$(ls -1dt "$BASE"/releases/*/ | sed -n 2p); [[ -n $PREV ]] || { echo "no previous release"; exit 1; }
-  switch "${PREV%/}"; exit 0
+  REF=$(cat "$APP/.deploy-previous" 2>/dev/null) || { echo "No previous release recorded."; exit 1; }
+  echo "Rolling back to $REF. Database migrations are NOT undone."
+else
+  REF=${1:?usage: nguzopay-deploy-api <tag> | --rollback}
 fi
 
-REF=${1:?usage: deploy-api.sh <tag|commit> | --rollback}
-REL=$BASE/releases/$(date +%Y%m%d%H%M%S)
-git clone --quiet --filter=blob:none "$REPO" "$REL"
-cd "$REL"
-git -c advice.detachedHead=false checkout --quiet "$REF"
+if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+  echo "Files in $APP were changed by hand. Undo or commit them first:"; git status --short --untracked-files=no; exit 1
+fi
+CUR=$(git describe --tags --always)
+git fetch --quiet --tags --force origin
+git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Unknown tag or commit: $REF"; exit 1; }
+
+# Pre-change backup (DRP §7). Skip only on the very first deploy and on the standby.
+if [[ ${SKIP_BACKUP:-0} == 1 ]]; then echo "WARNING: pre-change backup skipped"; else /usr/local/sbin/nguzopay-backup predeploy; fi
+
+MIGRATED=0
+put_back() {
+  trap - ERR
+  echo "DEPLOY FAILED (line $1). Putting $CUR back."
+  git checkout --quiet --force "$CUR" && echo "$CUR (restored) $(date -Is)" > REVISION
+  chown -R "$RUN_AS:$RUN_AS" "$APP"
+  as_app composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader || true
+  artisan optimize || true
+  systemctl reload php8.3-fpm || true
+  artisan horizon:terminate || true
+  artisan up || true
+  [[ $MIGRATED == 1 ]] && echo "WARNING: migrations had already run. Check the database, or restore the predeploy backup."
+  exit 1
+}
+trap 'put_back $LINENO' ERR
+
+[[ -f vendor/autoload.php ]] && artisan down --retry=15
+git checkout --quiet --force "$REF"
 echo "$REF $(git rev-parse --short HEAD) $(date -Is)" > REVISION
-rm -rf .git storage
-ln -s "$BASE/shared/storage" storage
-ln -s "$BASE/shared/.env" .env
+chown -R "$RUN_AS:$RUN_AS" "$APP"; chmod -R o-rwx "$APP"   # Nginx reads public/ through its ACL only
 
-composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
-php artisan nguzopay:security-check          # fails the deploy on unsafe production settings
-php artisan storage:link --quiet || true
-php artisan optimize
+as_app composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+artisan nguzopay:security-check            # stops the deploy on unsafe production settings
+artisan storage:link --quiet || true
+artisan optimize
+artisan migrate --force; MIGRATED=1
 
-# Pre-change backup (DRP §7), then migrations. Migrations must stay backward compatible
-# with the release still serving traffic.
-[[ ${SKIP_BACKUP:-0} == 1 ]] && echo "WARNING: pre-change backup skipped (first deploy only)" || sudo -n /usr/local/sbin/nguzopay-backup predeploy
-php artisan migrate --force
+systemctl reload php8.3-fpm
+artisan horizon:terminate || true          # systemd starts Horizon again on the new code
+artisan up
+trap - ERR
 
-switch "$REL"
-ls -1dt "$BASE"/releases/*/ | tail -n +$((KEEP + 1)) | xargs -r rm -rf
+[[ $CUR != "$REF" ]] && echo "$CUR" > .deploy-previous && chown "$RUN_AS:$RUN_AS" .deploy-previous
+echo "Live: $(cat REVISION)"
 curl -fsS -o /dev/null -w 'health /up: %{http_code}\n' http://127.0.0.1:8081/up

@@ -22,3 +22,7 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Written by the in-place deploy script (deploy/scripts/deploy-api.sh)
+/REVISION
+/.deploy-previous

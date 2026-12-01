@@ -11,7 +11,7 @@ set -Eeuo pipefail
 MODE=${1:?--test or --live}; SET=${2:-}
 INCOMING=${INCOMING:-/var/backups/nguzopay-incoming}
 AGE_KEY=${AGE_KEY:-/etc/nguzopay/backup-age.key}       # private key (root 0400); also in offline escrow
-API_SHARED=${API_SHARED:-/srv/nguzopay/api/shared}
+API_DIR=${API_DIR:-/var/www/nguzopay_api}
 APP_ROLE=${APP_ROLE:-nguzopay}
 
 log() { echo "$(date '+%F %T %Z') | $*"; }
@@ -57,8 +57,8 @@ grep '^ledger.debits_minus_credits' "$WORK/manifest.restored.txt" | grep -q '=0$
 
 if [[ $MODE == --live ]]; then
   log "step 5: restore private files"
-  age -d -i "$AGE_KEY" "$SET/files.tar.gz.age" | tar -C "$API_SHARED" -xzf -
-  chown -R nguzopay:nguzopay "$API_SHARED/storage/app"
+  age -d -i "$AGE_KEY" "$SET/files.tar.gz.age" | tar -C "$API_DIR" -xzf -
+  chown -R nguzopay:nguzopay "$API_DIR/storage/app"
   log "files restored"
   age -d -i "$AGE_KEY" "$SET/config.tar.gz.age" | tar -C / -xzf -
   nginx -t && systemctl reload nginx

@@ -24,7 +24,7 @@ sudo -u postgres psql -X -q -At -F '=' -d "$DB_NAME" -f /usr/local/share/nguzopa
 sudo -u postgres pg_dump -Fc -Z 6 -d "$DB_NAME" | age -R "$AGE_RECIPIENTS" -o "$SET/db.dump.age"
 
 # 2. Private files (KYC documents, logos). Logs and framework caches are not backed up.
-tar -C "$API_SHARED" -czf - storage/app | age -R "$AGE_RECIPIENTS" -o "$SET/files.tar.gz.age"
+tar -C "$API_DIR" -czf - storage/app | age -R "$AGE_RECIPIENTS" -o "$SET/files.tar.gz.age"
 # TLS certificates, so a rebuilt or standby server can serve HTTPS before DNS moves.
 # (.env and keys are NOT here: they are kept in the offline escrow, DRP §7.)
 tar -C / -czf - etc/letsencrypt | age -R "$AGE_RECIPIENTS" -o "$SET/config.tar.gz.age"
@@ -32,7 +32,7 @@ tar -C / -czf - etc/letsencrypt | age -R "$AGE_RECIPIENTS" -o "$SET/config.tar.g
 # 3. Metadata + checksums.
 {
   echo "created_utc=$TS"; echo "mode=$MODE"; echo "host=$(hostname)"
-  echo "release=$(cat /srv/nguzopay/api/current/REVISION 2>/dev/null || echo unknown)"
+  echo "release=$(cat "$API_DIR/REVISION" 2>/dev/null || echo unknown)"
   echo "pg_version=$(sudo -u postgres psql -X -At -c 'show server_version')"
 } > "$SET/meta.txt"
 (cd "$SET" && sha256sum db.dump.age files.tar.gz.age config.tar.gz.age manifest.txt meta.txt > SHA256SUMS)

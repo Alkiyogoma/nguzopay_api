@@ -6,9 +6,9 @@ After=network.target
 [Service]
 User=nguzopay
 Group=nguzopay
-WorkingDirectory=/srv/nguzopay/portal/current
-EnvironmentFile=/srv/nguzopay/portal/shared/portal.env
-ExecStart=/usr/bin/node /srv/nguzopay/portal/current/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+WorkingDirectory=/var/www/nguzopay
+EnvironmentFile=/etc/nguzopay/portal.env
+ExecStart=/usr/bin/node /var/www/nguzopay/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

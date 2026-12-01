@@ -7,9 +7,9 @@ Requires=redis-server.service
 [Service]
 User=nguzopay
 Group=nguzopay
-WorkingDirectory=/srv/nguzopay/api/current
-ExecStart=/usr/bin/php /srv/nguzopay/api/current/artisan horizon
-ExecStop=/usr/bin/php /srv/nguzopay/api/current/artisan horizon:terminate
+WorkingDirectory=/var/www/nguzopay_api
+ExecStart=/usr/bin/php /var/www/nguzopay_api/artisan horizon
+ExecStop=/usr/bin/php /var/www/nguzopay_api/artisan horizon:terminate
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM
