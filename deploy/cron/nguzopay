@@ -1,0 +1,7 @@
+# /etc/cron.d/nguzopay — Laravel scheduler (reconcile every minute, settlements, Azampay payout checks).
+# On the STANDBY server keep the scheduler line commented out until failover.
+* * * * * nguzopay cd /srv/nguzopay/api/current && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
+
+# Backups (primary only): hourly encrypted DB + files to the standby, daily copy outside Contabo.
+5 * * * *  root /usr/local/sbin/nguzopay-backup hourly  >> /var/log/nguzopay-backup.log 2>&1
+40 1 * * * root /usr/local/sbin/nguzopay-backup daily   >> /var/log/nguzopay-backup.log 2>&1

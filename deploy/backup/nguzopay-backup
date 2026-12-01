@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/nguzopay-backup  (root, primary server)
+# Usage: nguzopay-backup hourly|daily|predeploy
+#   hourly    encrypted DB dump + private files -> standby (RPO 1 hour, DRP §7)
+#   daily     same, plus a copy outside Contabo (30-day retention, DRP §7)
+#   predeploy same as hourly, run before migrations/patches (DRP "pre-change snapshot")
+set -Eeuo pipefail
+MODE=${1:-hourly}
+# shellcheck disable=SC1091
+source /etc/nguzopay/backup.env
+TS=$(date -u +%Y%m%dT%H%M%SZ)
+SET="$LOCAL_DIR/$TS-$MODE"
+PING_URL=""; [[ $MODE == daily ]] && PING_URL=${PING_URL_DAILY:-} || PING_URL=${PING_URL_HOURLY:-}
+
+fail() { echo "$(date -Is) FAIL $MODE: $*"; [[ -n $PING_URL ]] && curl -fsS -m 10 --retry 3 "$PING_URL/fail" >/dev/null || true; exit 1; }
+trap 'fail "line $LINENO"' ERR
+
+umask 077
+mkdir -p "$SET"
+START=$(date +%s)
+
+# 1. Fingerprint, then the dump (custom format, compressed), encrypted to the public key.
+sudo -u postgres psql -X -q -At -F '=' -d "$DB_NAME" -f /usr/local/share/nguzopay/manifest.sql > "$SET/manifest.txt"
+sudo -u postgres pg_dump -Fc -Z 6 -d "$DB_NAME" | age -R "$AGE_RECIPIENTS" -o "$SET/db.dump.age"
+
+# 2. Private files (KYC documents, logos). Logs and framework caches are not backed up.
+tar -C "$API_SHARED" -czf - storage/app | age -R "$AGE_RECIPIENTS" -o "$SET/files.tar.gz.age"
+# TLS certificates, so a rebuilt or standby server can serve HTTPS before DNS moves.
+# (.env and keys are NOT here: they are kept in the offline escrow, DRP §7.)
+tar -C / -czf - etc/letsencrypt | age -R "$AGE_RECIPIENTS" -o "$SET/config.tar.gz.age"
+
+# 3. Metadata + checksums.
+{
+  echo "created_utc=$TS"; echo "mode=$MODE"; echo "host=$(hostname)"
+  echo "release=$(cat /srv/nguzopay/api/current/REVISION 2>/dev/null || echo unknown)"
+  echo "pg_version=$(sudo -u postgres psql -X -At -c 'show server_version')"
+} > "$SET/meta.txt"
+(cd "$SET" && sha256sum db.dump.age files.tar.gz.age config.tar.gz.age manifest.txt meta.txt > SHA256SUMS)
+
+# 4. Ship to the standby (write-only account; never overwrites existing sets).
+rsync -a --ignore-existing -e "ssh -i $STANDBY_KEY -o BatchMode=yes" "$SET" "$STANDBY_USER@$STANDBY_HOST:"
+
+# 5. Daily: second location outside Contabo.
+if [[ $MODE == daily ]]; then
+  rclone copy --immutable "$SET" "$OFFSITE_REMOTE/$TS"
+fi
+
+# 6. Keep only the newest local sets.
+ls -1dt "$LOCAL_DIR"/*/ 2>/dev/null | tail -n +$((LOCAL_KEEP + 1)) | xargs -r rm -rf
+
+SIZE=$(du -sh "$SET" | cut -f1)
+echo "$(date -Is) OK $MODE set=$TS size=$SIZE seconds=$(( $(date +%s) - START ))"
+[[ -n $PING_URL ]] && curl -fsS -m 10 --retry 3 "$PING_URL" >/dev/null || true

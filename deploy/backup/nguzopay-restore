@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/nguzopay-restore  (root, standby server — or any rebuilt server)
+#
+#   nguzopay-restore --test [SET]   restore into an isolated database (nguzopay_restoretest),
+#                                   compare with the manifest, then drop it. Quarterly test.
+#   nguzopay-restore --live [SET]   restore into the production database name (failover / rebuild).
+#                                   Refuses while Horizon or the scheduler are running.
+#
+# SET = path of a backup set (default: newest under $INCOMING). Prints a timed log for the DR report.
+set -Eeuo pipefail
+MODE=${1:?--test or --live}; SET=${2:-}
+INCOMING=${INCOMING:-/var/backups/nguzopay-incoming}
+AGE_KEY=${AGE_KEY:-/etc/nguzopay/backup-age.key}       # private key (root 0400); also in offline escrow
+API_SHARED=${API_SHARED:-/srv/nguzopay/api/shared}
+APP_ROLE=${APP_ROLE:-nguzopay}
+
+log() { echo "$(date '+%F %T %Z') | $*"; }
+[[ -z $SET ]] && SET=$(ls -1dt "$INCOMING"/*/ | head -1)
+SET=${SET%/}
+case $MODE in
+  --test) DB=nguzopay_restoretest ;;
+  --live) DB=nguzopay
+          systemctl is-active --quiet nguzopay-horizon && { echo "Stop nguzopay-horizon first"; exit 1; }
+          grep -qE '^[^#].*schedule:run' /etc/cron.d/nguzopay && { echo "Comment out the scheduler in /etc/cron.d/nguzopay first"; exit 1; } ;;
+  *) echo "first argument must be --test or --live"; exit 1 ;;
+esac
+
+T0=$(date +%s)
+log "START restore $MODE from $SET into database $DB"
+log "backup meta: $(tr '\n' ' ' < "$SET/meta.txt")"
+
+log "step 1: verify checksums"
+(cd "$SET" && sha256sum -c --quiet SHA256SUMS)
+log "checksums OK"
+
+WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+log "step 2: decrypt"
+age -d -i "$AGE_KEY" -o "$WORK/db.dump" "$SET/db.dump.age"
+chown -R postgres: "$WORK"
+sudo -u postgres pg_restore -l "$WORK/db.dump" > /dev/null
+log "dump decrypts and is readable ($(du -h "$WORK/db.dump" | cut -f1))"
+
+log "step 3: recreate database $DB and restore"
+sudo -u postgres dropdb --if-exists "$DB"
+sudo -u postgres createdb -O "$APP_ROLE" "$DB"
+sudo -u postgres pg_restore --no-owner --role="$APP_ROLE" --exit-on-error -j 4 -d "$DB" "$WORK/db.dump"
+log "database restored"
+
+log "step 4: compare with the manifest taken at backup time"
+sudo -u postgres psql -X -q -At -F '=' -d "$DB" -f /usr/local/share/nguzopay/manifest.sql > "$WORK/manifest.restored.txt"
+if diff -u "$SET/manifest.txt" "$WORK/manifest.restored.txt"; then
+  log "manifest MATCHES"
+else
+  log "manifest DIFFERS (see diff above; rows created between manifest and dump explain small increases only)"
+fi
+grep '^ledger.debits_minus_credits' "$WORK/manifest.restored.txt" | grep -q '=0$' && log "ledger balanced (debits = credits)" || log "WARNING ledger not balanced"
+
+if [[ $MODE == --live ]]; then
+  log "step 5: restore private files"
+  age -d -i "$AGE_KEY" "$SET/files.tar.gz.age" | tar -C "$API_SHARED" -xzf -
+  chown -R nguzopay:nguzopay "$API_SHARED/storage/app"
+  log "files restored"
+  age -d -i "$AGE_KEY" "$SET/config.tar.gz.age" | tar -C / -xzf -
+  nginx -t && systemctl reload nginx
+  log "TLS certificates restored, nginx reloaded"
+else
+  log "step 5: check private files archive"
+  age -d -i "$AGE_KEY" "$SET/files.tar.gz.age" | tar -tzf - | wc -l | xargs -I{} echo "$(date '+%F %T %Z') | files archive OK, {} entries"
+  sudo -u postgres dropdb "$DB"
+  log "test database dropped"
+fi
+
+BACKUP_TS=$(grep '^created_utc=' "$SET/meta.txt" | cut -d= -f2)
+log "END restore: $(( ($(date +%s) - T0) / 60 )) min $(( ($(date +%s) - T0) % 60 )) s; data as of $BACKUP_TS (UTC)"

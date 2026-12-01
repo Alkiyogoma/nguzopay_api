@@ -68,7 +68,7 @@ class ReportsTest extends CollectionsTestCase
         $sheet = $zip->getFromName('xl/worksheets/sheet1.xml');
         $zip->close();
 
-        $this->assertStringContainsString('Invoices · '.e($this->business->displayName()), $sheet);
+        $this->assertStringContainsString('Invoices · '.htmlspecialchars($this->business->displayName(), ENT_QUOTES | ENT_XML1), $sheet);
         $this->assertStringContainsString('Status: Unpaid', $sheet);
         $this->assertStringContainsString('Control number', $sheet);
         $this->assertStringContainsString('Juma Ali', $sheet);

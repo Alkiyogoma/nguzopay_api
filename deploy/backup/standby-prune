@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/nguzopay-standby-prune (root, standby). Cron: 30 2 * * *
+# Keeps 7 days of hourly sets (DRP §7: at least 7 days of hourly points on the standby).
+set -euo pipefail
+find /var/backups/nguzopay-incoming -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} +

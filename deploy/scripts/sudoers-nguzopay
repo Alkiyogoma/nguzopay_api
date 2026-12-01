@@ -1,0 +1,2 @@
+# /etc/sudoers.d/nguzopay (visudo -cf to check). Lets the deploy scripts do only these things as root.
+nguzopay ALL=(root) NOPASSWD: /usr/bin/systemctl reload php8.3-fpm, /usr/bin/systemctl restart nguzopay-portal, /usr/local/sbin/nguzopay-backup predeploy

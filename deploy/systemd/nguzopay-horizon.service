@@ -1,0 +1,22 @@
+# /etc/systemd/system/nguzopay-horizon.service — queue workers (payments, sms, default).
+[Unit]
+Description=NguzoPay Horizon queue workers
+After=network.target redis-server.service postgresql.service
+Requires=redis-server.service
+
+[Service]
+User=nguzopay
+Group=nguzopay
+WorkingDirectory=/srv/nguzopay/api/current
+ExecStart=/usr/bin/php /srv/nguzopay/api/current/artisan horizon
+ExecStop=/usr/bin/php /srv/nguzopay/api/current/artisan horizon:terminate
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=90
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

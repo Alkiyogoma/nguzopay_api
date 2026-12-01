@@ -1,0 +1,19 @@
+# /etc/systemd/system/nguzopay-portal.service — Next.js portal on 127.0.0.1:3000.
+[Unit]
+Description=NguzoPay merchant portal (Next.js)
+After=network.target
+
+[Service]
+User=nguzopay
+Group=nguzopay
+WorkingDirectory=/srv/nguzopay/portal/current
+EnvironmentFile=/srv/nguzopay/portal/shared/portal.env
+ExecStart=/usr/bin/node /srv/nguzopay/portal/current/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
