@@ -1,19 +1,19 @@
 # NguzoPay deployment guide (Ubuntu 24.04, Nginx, PostgreSQL)
 
-Step-by-step, copy-paste guide to put NguzoPay live on the **primary** server and prepare the
-**standby** server. Follow the steps in order. Each step ends with a **✔ Check**: do not go on until
+Step-by-step, copy-paste guide to put the **NguzoPay API** (`dev.nguzo.co.tz`) live on the
+**primary** server and prepare the **standby** server. The merchant portal (`pay.nguzo.co.tz`) is
+**not** on these servers: it is deployed on **Vercel** (step B12 only sets its settings there). Follow the steps in order. Each step ends with a **✔ Check**: do not go on until
 it passes.
 
 **This guide is for a server that already runs other apps.** Every step adds NguzoPay without
-changing what the other apps use. Where a step could affect them (firewall, Nginx, Redis, Node.js),
+changing what the other apps use. Where a step could affect them (firewall, Nginx, Redis),
 it says what to look at first.
 
 | | Where on the server |
 |---|---|
 | API (`Alkiyogoma/nguzopay_api`, Laravel 12, PHP 8.3-FPM, Horizon, scheduler) | `/var/www/nguzopay_api` |
-| Portal (`Alkiyogoma/nguzopay`, Next.js 15) | `/var/www/nguzopay` |
 | API settings | `/var/www/nguzopay_api/.env` (only the `nguzopay` user can read it) |
-| Portal settings | `/etc/nguzopay/portal.env` |
+| Portal (`Alkiyogoma/nguzopay`, Next.js 15) | **Vercel**, not this server; it calls the API at `https://dev.nguzo.co.tz` |
 | Runs as | its own Linux user `nguzopay`, so the other apps cannot read NguzoPay's keys and data |
 | Data | PostgreSQL 16 and Redis, localhost only |
 | Deploy, after the first time | **one command:** `sudo nguzopay-deploy v1.0.1` (Part F) |
@@ -23,8 +23,9 @@ Config files and scripts are in this repo under [`deploy/`](deploy/), so on the 
 and the DRP (NGZ-PLN-DRP-010 v1.6).
 
 ```
-Internet ─443─> Nginx ─┬─ pay.nguzo.co.tz ─> Next.js 127.0.0.1:3000 ──┐ API_URL
-                       ├─ dev.nguzo.co.tz ─> PHP-FPM (Laravel) <──────┘ 127.0.0.1:8081 (internal)
+Browser ─> pay.nguzo.co.tz (Vercel, Next.js) ──HTTPS──┐
+                                                       v
+Internet ─443─> Nginx ─┬─ dev.nguzo.co.tz ─> PHP-FPM (Laravel API, user nguzopay)
                        └─ (other apps' sites, unchanged)
 CRDB/NMB ─IPsec─> /api/v1/billers/*  (Nginx allow-list + app IP list)
                   PostgreSQL 16 · Redis · Horizon · cron   ── hourly encrypted backup ─> standby
@@ -38,10 +39,11 @@ CRDB/NMB ─IPsec─> /api/v1/billers/*  (Nginx allow-list + app IP list)
 
 - [ ] **Primary server** running Ubuntu 24.04 (`lsb_release -ds`), and a **standby** server for the
       DR plan. Note both public IPs.
-- [ ] **DNS**: A records for `dev.nguzo.co.tz` and `pay.nguzo.co.tz` pointing to the **primary** IP,
-      TTL 300 seconds.
-- [ ] **Release tags** on both repos, e.g. `v1.0.0`. Production always deploys a tag, never `main`.
-- [ ] **GitHub access for root** on the server: `root` can clone both repos (it already cloned the API).
+- [ ] **DNS**: an A record for `dev.nguzo.co.tz` pointing to the **primary** IP, TTL 300 seconds.
+      (`pay.nguzo.co.tz` stays pointed at Vercel.)
+- [ ] **A release tag** on the API repo, e.g. `v1.0.0`. Production always deploys a tag, never `main`.
+- [ ] **GitHub access for root** on the server: `root` can fetch the API repo (it already cloned it).
+- [ ] **Vercel access** to the portal project (to set its environment variables in B12).
 - [ ] **Secrets** in your password manager (never in git, chat or email): database password, mail
       account, DarSMS API key, live payment provider keys, CRDB public key and institution ID,
       CRDB/NMB source IP addresses.
@@ -58,13 +60,14 @@ below use these variables. They work as `root` or as an admin user with `sudo`.
 
 ```bash
 export API_HOST=dev.nguzo.co.tz
-export PORTAL_HOST=pay.nguzo.co.tz
+export PORTAL_HOST=pay.nguzo.co.tz    # on Vercel; used only in checks
 export ADMIN_IP=203.0.113.10          # the fixed IP you administer from
 export PRIMARY_IP=198.51.100.20
 export STANDBY_IP=198.51.100.30
 export TAG=v1.0.0                     # API release tag
-export PORTAL_TAG=v1.0.0              # portal release tag
 ```
+
+To avoid pasting this every time, append the same lines to `/root/.bashrc` (no secrets in them).
 
 ---
 
@@ -78,7 +81,7 @@ ss -ltnp                                # ports in use and by which program
 ls /etc/nginx/sites-enabled/            # the other apps' sites
 ufw status verbose                      # firewall: active or not, and its rules
 php -v | head -1; ls /etc/php/          # PHP versions installed
-psql --version; redis-cli ping; node -v; composer --version
+psql --version; redis-cli ping; composer --version
 ```
 
 Write down:
@@ -86,10 +89,9 @@ Write down:
 - **Ports the other apps need from outside** (in `ss -ltnp`, anything on `0.0.0.0` or `*` other
   than 22, 80, 443). You need them in B2.
 - **Whether Redis is already used** by another app (a `redis-server` line in `ss -ltnp`). You need it in B6.
-- **The Node.js version**, if the other apps use Node. You need it in B3.
 
-**✔ Check:** port 3000 and port 8081 are free (not in `ss -ltnp`). NguzoPay uses both on
-`127.0.0.1`. If one is taken, stop and ask before going on.
+**✔ Check:** port 8081 is free (not in `ss -ltnp`). NguzoPay's internal health-check site uses it
+on `127.0.0.1`. If it is taken, stop and ask before going on.
 
 ### B2. Base tools and firewall
 
@@ -140,21 +142,13 @@ curl -sS https://getcomposer.org/installer -o /tmp/composer-setup.php
 php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer
 ```
 
-**Node.js:** the portal needs Node **20 or 22**. If `node -v` already shows v20 or v22, keep it.
-If it is older or missing, install 22. Changing the version affects other Node apps on the server,
-so check them first.
-
-```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
-bash /tmp/nodesource_setup.sh && apt -y install nodejs        # only if Node is missing or older than 20
-```
+Node.js is not needed: the portal is built and run by Vercel.
 
 **✔ Check:**
 
 ```bash
 php8.3 -v | head -1     # PHP 8.3.x
 psql --version          # 16.x
-node -v                 # v20.x or v22.x
 composer --version
 nginx -v
 ```
@@ -167,15 +161,12 @@ NguzoPay runs as its own system user (no password, no login). The other apps can
 adduser --system --group --home /var/lib/nguzopay nguzopay
 ```
 
-The API is already in `/var/www/nguzopay_api`. Clone the portal next to it, the same way the API was
-cloned (as root, with root's GitHub access), and put both on the release tags:
+The API is already cloned in `/var/www/nguzopay_api` (by root, with root's GitHub access). Put it on
+the release tag:
 
 ```bash
-git clone git@github.com:Alkiyogoma/nguzopay.git /var/www/nguzopay   # or the HTTPS URL root used for the API
 git config --global --add safe.directory /var/www/nguzopay_api
-git config --global --add safe.directory /var/www/nguzopay
 git -C /var/www/nguzopay_api fetch --tags && git -C /var/www/nguzopay_api checkout --quiet $TAG
-git -C /var/www/nguzopay checkout --quiet $PORTAL_TAG
 ```
 
 Ownership and permissions. Nginx (`www-data`) may read only the API's `public/` folder and the
@@ -183,8 +174,8 @@ public logos, never `.env`, logs or KYC files:
 
 ```bash
 A=/var/www/nguzopay_api
-chown -R nguzopay:nguzopay $A /var/www/nguzopay
-chmod 750 $A /var/www/nguzopay
+chown -R nguzopay:nguzopay $A
+chmod 750 $A
 chmod -R o-rwx $A                                                     # other users: no access at all
 setfacl -R -d -m o::--- $A                                            # files added later stay private too
 mkdir -p $A/storage/app/public && chown nguzopay: $A/storage/app/public
@@ -198,7 +189,6 @@ setfacl -R -d -m u:www-data:rX $A/public $A/storage/app/public        # also for
 ```bash
 ls /var/www/nguzopay_api/deploy                   # backup cron nginx php scripts systemd
 git -C /var/www/nguzopay_api describe --tags      # your API tag
-git -C /var/www/nguzopay describe --tags          # your portal tag
 sudo -u www-data cat /var/www/nguzopay_api/composer.json >/dev/null && echo "www-data can read app files: WRONG"
 sudo -u www-data ls /var/www/nguzopay_api/public >/dev/null && echo "www-data can read public/: OK"
 ```
@@ -367,42 +357,49 @@ Before the certificates, check three things. Each one makes certbot fail:
 
 ```bash
 echo "API=[$API_HOST] PORTAL=[$PORTAL_HOST]"      # both filled in? If empty, paste the A2 block again
-dig +short $API_HOST; dig +short $PORTAL_HOST     # both must print THIS server's IP
-grep -rln -e "$API_HOST" -e "$PORTAL_HOST" /etc/nginx/sites-enabled/   # must print nothing
+dig +short $API_HOST; curl -s -4 ifconfig.me; echo   # both lines must show THIS server's IP
+grep -rln "$API_HOST" /etc/nginx/sites-enabled/       # must print nothing
 ```
 
-If the last command prints a file, another site already uses one of these names. Disable that site
+If the last command prints a file, another site already uses this name. Disable that site
 (`rm /etc/nginx/sites-enabled/<file>`) if it is an old or test site for NguzoPay; otherwise stop and ask.
 
-Get the certificates with certbot's Nginx plugin. It answers Let's Encrypt's check through the
+Get the certificate with certbot's Nginx plugin. It answers Let's Encrypt's check through the
 running Nginx, so it needs no temporary site and does not touch the other apps' sites:
 
 ```bash
 apt -y install python3-certbot-nginx
-certbot certonly --nginx -d $API_HOST    --agree-tos -m info@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
-certbot certonly --nginx -d $PORTAL_HOST --agree-tos -m info@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
+certbot certonly --nginx -d $API_HOST --agree-tos -m info@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
 ```
 
-Use `certonly`, not `certbot --nginx` on its own: NguzoPay's site files already contain the HTTPS
+No certificate for `pay.nguzo.co.tz` here: Vercel provides it.
+
+Use `certonly`, not `certbot --nginx` on its own: NguzoPay's site file already contains the HTTPS
 settings, and certbot must not rewrite them.
 
-**✔ Check:** `ls /etc/letsencrypt/live/` lists `dev.nguzo.co.tz` and `pay.nguzo.co.tz`. If certbot
+**✔ Check:** `ls /etc/letsencrypt/live/` lists `dev.nguzo.co.tz`. If certbot
 fails, the message says which name failed and why; usually DNS (first check above) or port 80
 blocked (`ufw status` must allow 80).
 
 If you already ran the earlier version of this step, remove its temporary site first:
 `rm -f /etc/nginx/sites-enabled/nguzopay-acme.conf && nginx -t && systemctl reload nginx`.
 
-Now the real sites:
+Now the API site (only `nguzopay-api.conf`; `nguzopay-portal.conf` in the repo is for a self-hosted
+portal and is not used here):
 
 ```bash
 cd /var/www/nguzopay_api
 cp deploy/nginx/snippets/*.conf /etc/nginx/snippets/
-cp deploy/nginx/nguzopay-api.conf deploy/nginx/nguzopay-portal.conf /etc/nginx/sites-available/
-sed -i "s/api.example.co.tz/$API_HOST/g; s/pay.example.co.tz/$PORTAL_HOST/g" /etc/nginx/sites-available/nguzopay-{api,portal}.conf
+cp deploy/nginx/nguzopay-api.conf /etc/nginx/sites-available/
+sed -i "s/api.example.co.tz/$API_HOST/g" /etc/nginx/sites-available/nguzopay-api.conf
+grep -c "example.co.tz" /etc/nginx/sites-available/nguzopay-api.conf     # must print 0
 ln -sf /etc/nginx/sites-available/nguzopay-api.conf /etc/nginx/sites-enabled/
-ln -sf /etc/nginx/sites-available/nguzopay-portal.conf /etc/nginx/sites-enabled/
+nginx -t                                                                  # reload only if this passes
 ```
+
+If `nginx -t` fails, nothing has changed yet in the running Nginx, but fix it or remove the link
+(`rm /etc/nginx/sites-enabled/nguzopay-api.conf`) straight away: a failing config stops Nginx, and with
+it every app's site, at the next restart or reboot.
 
 The NguzoPay config defines rate-limit zones `np_auth` and `np_api`. If `nginx -t` says a zone is
 duplicated, another site uses the same name: ask before renaming.
@@ -424,19 +421,17 @@ sites still load. (NguzoPay's API answers 502 until the first deploy in B11. Tha
 
 ```bash
 cd /var/www/nguzopay_api
-install -m 750 deploy/scripts/deploy-api.sh    /usr/local/sbin/nguzopay-deploy-api
-install -m 750 deploy/scripts/deploy-portal.sh /usr/local/sbin/nguzopay-deploy-portal
-install -m 750 deploy/scripts/deploy.sh        /usr/local/sbin/nguzopay-deploy
+install -m 750 deploy/scripts/deploy-api.sh /usr/local/sbin/nguzopay-deploy-api
+install -m 750 deploy/scripts/deploy.sh     /usr/local/sbin/nguzopay-deploy
 mkdir -p /etc/nguzopay && echo primary > /etc/nguzopay/role
-cp deploy/systemd/nguzopay-horizon.service deploy/systemd/nguzopay-portal.service /etc/systemd/system/
+cp deploy/systemd/nguzopay-horizon.service /etc/systemd/system/
 systemctl daemon-reload
 ```
 
 | Command | Does |
 |---|---|
-| `nguzopay-deploy` | **The one you use**: API and portal together, with logging (Part F) |
-| `nguzopay-deploy-api` | API only: backup, maintenance mode, checkout tag, composer, security check, migrate, reload, health check; puts the previous tag back if anything fails |
-| `nguzopay-deploy-portal` | Portal only: stop, checkout tag, `npm ci` + build, start; rebuilds the previous tag if anything fails |
+| `nguzopay-deploy` | **The one you use**: deploys the API, with logging (Part F) |
+| `nguzopay-deploy-api` | What it runs: backup, maintenance mode, checkout tag, composer, security check, migrate, reload, health check; puts the previous tag back if anything fails |
 
 ### B11. First API deploy
 
@@ -457,26 +452,28 @@ systemctl enable --now nguzopay-horizon
 sudo -u nguzopay php /var/www/nguzopay_api/artisan horizon:status     # Horizon is running.
 ```
 
-### B12. Portal
+### B12. Portal on Vercel: point it at this API
 
-```bash
-tee /etc/nguzopay/portal.env >/dev/null <<EOF
-NODE_ENV=production
-API_URL=http://127.0.0.1:8081
-NEXT_PUBLIC_API_URL=https://$API_HOST
-PORTAL_PROXY_HOPS=1
-EOF
-chown root:nguzopay /etc/nguzopay/portal.env && chmod 640 /etc/nguzopay/portal.env
+The portal is built and run by Vercel. In the Vercel project for `pay.nguzo.co.tz` → Settings →
+Environment Variables (Production), set:
 
-systemctl enable nguzopay-portal
-nguzopay-deploy-portal $PORTAL_TAG
-```
+| Variable | Value |
+|---|---|
+| `API_URL` | `https://dev.nguzo.co.tz` |
+| `NEXT_PUBLIC_API_URL` | `https://dev.nguzo.co.tz` |
+| `PORTAL_PROXY_HOPS` | `1` |
 
-The build takes a few minutes. `NEXT_PUBLIC_API_URL` is built into the portal, so after changing it
-you must deploy again (a restart is not enough).
+Then redeploy the portal in Vercel (`NEXT_PUBLIC_API_URL` is built in, so a redeploy is required).
 
-**✔ Check:** it ends with `portal /login: 200`. In a browser, `https://pay.nguzo.co.tz/login` shows the
-sign-in page with a valid padlock.
+On the API side, `.env` (B8) must have `FRONTEND_URL` and `CORS_ALLOWED_ORIGINS` set to
+`https://pay.nguzo.co.tz` exactly.
+
+> **Known limitation:** the API sees Vercel's server addresses, not the merchants' own IPs. All
+> portal sign-ins therefore share Nginx's sign-in rate limit (10 per minute per address), and audit
+> logs show Vercel's IPs. Fine for testing; to be fixed before many merchants use it (see
+> `docs/04-deployment/deploy-ubuntu-24.md` follow-ups).
+
+**✔ Check:** `https://pay.nguzo.co.tz/login` loads, and signing in works (the portal reaches the API).
 
 ### B13. Scheduler (cron)
 
@@ -500,7 +497,7 @@ curl -sI https://$API_HOST/up | head -1                         # HTTP/2 200
 curl -s -o /dev/null -w '%{http_code}\n' https://$API_HOST/.env                      # 403 or 404
 curl -s -o /dev/null -w '%{http_code}\n' https://$API_HOST/horizon                   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://$API_HOST/api/v1/billers/crdb   # 403 (not a CRDB IP)
-curl -sI https://$PORTAL_HOST/login | grep -iE 'strict-transport|content-security'
+curl -s -o /dev/null -w '%{http_code}\n' https://$PORTAL_HOST/login                  # 200 (Vercel)
 sudo -u nguzopay php $A nguzopay:sms-test 07XXXXXXXX             # your phone receives an SMS
 nguzopay-deploy --status
 ```
@@ -573,7 +570,7 @@ On the standby, do **B1 to B10**, with these differences:
 | B2 | Also `ufw allow from $PRIMARY_IP to any port 22 proto tcp` (backups arrive over SSH). If SSH uses `AllowUsers`, add `nguzobackup` to it. |
 | B5, B6 | Same database and Redis passwords as the primary (the restored data and `.env` must work there). |
 | B8 | Copy the primary's `.env` **exactly** (same `APP_KEY` and `VAULT_KEY_V1`). Never generate new keys. |
-| B9 | **Do not run certbot** (DNS points to the primary). Copy the certificates instead (D2), then do the "Now the real sites" part. |
+| B9 | **Do not run certbot** (DNS points to the primary). Copy the certificate instead (D2), then do the "Now the API site" part. |
 | B10 | Write `standby` instead of `primary`: `echo standby > /etc/nguzopay/role`. |
 
 ### D2. Certificates for the standby
@@ -597,12 +594,11 @@ systemctl disable --now certbot.timer       # renewals happen on the primary; a 
 ### D3. Release, standby mode, receiving account
 
 ```bash
-# portal.env as in B12 (same values), then:
-nguzopay-deploy --api $TAG --portal $PORTAL_TAG   # role=standby: no backup, services stopped at the end
+nguzopay-deploy $TAG                        # role=standby: no backup, Horizon stopped at the end
 cd /var/www/nguzopay_api
 install -m 644 deploy/cron/nguzopay /etc/cron.d/nguzopay
 sed -i 's/^\* \* \* \* \* nguzopay/# &/; /nguzopay-backup/ s/^/# /' /etc/cron.d/nguzopay   # scheduler and backups off
-systemctl disable nguzopay-horizon nguzopay-portal
+systemctl disable nguzopay-horizon
 ```
 
 Receiving account (write-only: the primary can add backups but never read or delete them):
@@ -625,8 +621,7 @@ nano /etc/nguzopay/backup-age.key           # paste the PRIVATE key file from C1
 chmod 400 /etc/nguzopay/backup-age.key
 ```
 
-**✔ Check:** `nguzopay-deploy --status` shows `server role: standby` and Horizon and the portal
-`inactive`; `grep -v '^#' /etc/cron.d/nguzopay` shows no active lines.
+**✔ Check:** `nguzopay-deploy --status` shows `server role: standby` and Horizon `inactive`; `grep -v '^#' /etc/cron.d/nguzopay` shows no active lines.
 
 ### D4. Switch the backups on (primary) and test a restore (standby)
 
@@ -655,7 +650,8 @@ the bucket has the set and the daily check is green.
 
 - [ ] B14 smoke tests all pass; `nguzopay:security-check` is all OK.
 - [ ] The other apps on the server still work.
-- [ ] SSL Labs grade A or A+ for both hosts.
+- [ ] SSL Labs grade A or A+ for `dev.nguzo.co.tz`.
+- [ ] Vercel portal points at `https://dev.nguzo.co.tz` (B12) and sign-in works.
 - [ ] Two platform admins exist and both have signed in with two-step verification.
 - [ ] Payment provider callback URLs in each provider's dashboard point to `https://dev.nguzo.co.tz/...`.
 - [ ] Hourly and daily backups green in Healthchecks; restore test passed on the standby.
@@ -671,21 +667,20 @@ the bucket has the set and the daily check is green.
 
 ## Part F. Every release after the first: one command
 
-1. Tag the release in git (`git tag v1.0.1 && git push origin v1.0.1`) in the repo(s) that changed.
+1. Tag the release in the API repo (`git tag v1.0.1 && git push origin v1.0.1`).
 2. On the **primary**, then on the **standby**:
 
 ```bash
 sudo nguzopay-deploy v1.0.1
 ```
 
-That is all. It deploys the API and then the portal, logs everything to `/var/log/nguzopay-deploy.log`,
-and on the standby it skips the backup and stops the services again afterwards.
+That is all. It deploys the API, logs everything to `/var/log/nguzopay-deploy.log`, and on the
+standby it skips the backup and stops Horizon again afterwards. Portal changes are deployed by Vercel
+(push to the portal repo), not by this command.
 
 | You want | Command |
 |---|---|
-| API and portal, same tag | `sudo nguzopay-deploy v1.0.1` |
-| Different tags | `sudo nguzopay-deploy --api v1.0.1 --portal v1.0.2` |
-| API only / portal only | `sudo nguzopay-deploy --api v1.0.1` / `sudo nguzopay-deploy --portal v1.0.2` |
+| Deploy a release | `sudo nguzopay-deploy v1.0.1` |
 | Undo the last deploy | `sudo nguzopay-deploy --rollback` |
 | What is live? | `sudo nguzopay-deploy --status` |
 
@@ -694,13 +689,12 @@ What happens:
 - **API** (about a minute): backup → maintenance mode → checkout tag → `composer install` → security
   check → migrate → reload PHP → restart Horizon → back online → health check. If any step fails, the
   previous tag is put back and the API comes back up.
-- **Portal** (2–4 minutes): the portal is **offline while it builds**, including the public invoice and
-  receipt pages (`/i`, `/r`). Deploy outside busy hours. The API and bank/provider payments keep working.
 - **Rollback** puts the code back only. **It does not undo database migrations.** If a migration damaged
   data, restore the `predeploy` backup taken just before it.
 
 If the config files in `deploy/` changed in the new release (Nginx, PHP, systemd, cron, backup), copy
 the changed file again after the deploy, using the step that installed it (B7, B9, B10, B13, C2).
+If `deploy/scripts/` changed, reinstall the commands first (B10).
 
 Record each release in the deployment log.
 
@@ -711,8 +705,7 @@ Record each release in the deployment log.
 | Maintenance mode on / off | `sudo -u nguzopay php /var/www/nguzopay_api/artisan down --retry=60` / `... up` |
 | API log | `tail -f /var/www/nguzopay_api/storage/logs/laravel-$(date +%F).log` |
 | Deploy log | `tail -n 50 /var/log/nguzopay-deploy.log` |
-| Nginx logs | `/var/log/nginx/nguzopay-api.*.log`, `/var/log/nginx/nguzopay-portal.*.log` |
-| Portal log | `journalctl -u nguzopay-portal -f` |
+| Nginx logs | `/var/log/nginx/nguzopay-api.*.log` |
 | Queues | `sudo -u nguzopay php /var/www/nguzopay_api/artisan horizon:status`; failed jobs: `... queue:failed` |
 | Backups | `tail /var/log/nguzopay-backup.log` |
 | Change `.env` | edit `/var/www/nguzopay_api/.env`, then `sudo -u nguzopay php /var/www/nguzopay_api/artisan optimize && systemctl reload php8.3-fpm && sudo -u nguzopay php /var/www/nguzopay_api/artisan horizon:terminate`; copy the same change to the standby |
@@ -728,8 +721,8 @@ Record each release in the deployment log.
 | Deploy stops at the security check | Read the `FAIL` rows: each one names the `.env` setting to fix. Fix it and deploy again (the previous version is already back up). |
 | `https://dev.nguzo.co.tz` gives 502 | PHP-FPM or the socket: `systemctl status php8.3-fpm`, `ls /run/php/nguzopay.sock`, `tail /var/log/php8.3-fpm-nguzopay.log`. |
 | 403 on everything for the API | Nginx cannot read `public/`: run the `setfacl` lines in B4 again. |
-| Portal gives 502 | `systemctl status nguzopay-portal`, `journalctl -u nguzopay-portal -n 50`. Usually a failed build: deploy again or roll back. |
-| Portal loads but sign-in fails / "network error" | `API_URL` must be `http://127.0.0.1:8081` (`curl -s http://127.0.0.1:8081/up`). `CORS_ALLOWED_ORIGINS` must equal `https://pay.nguzo.co.tz` exactly. |
+| Portal loads but sign-in fails / "NguzoPay API is not reachable" | In Vercel, `API_URL` must be `https://dev.nguzo.co.tz` (redeploy after changing it); `curl -s https://dev.nguzo.co.tz/up` must answer 200. `CORS_ALLOWED_ORIGINS` in `.env` must equal `https://pay.nguzo.co.tz` exactly. |
+| Sign-in answers 429 "Too many requests" for many merchants | The shared Vercel addresses hit Nginx's sign-in limit (B12 known limitation). |
 | Business logos do not show | `storage/app/public` ACL: run the `setfacl` lines in B4 again. |
 | SMS/OTP not arriving, payments stuck "pending" | Horizon is not running: `horizon:status`, `systemctl restart nguzopay-horizon`. |
 | "Permission denied" on storage or logs | `chown -R nguzopay: /var/www/nguzopay_api/storage /var/www/nguzopay_api/bootstrap/cache`. Run artisan only as `sudo -u nguzopay`, never as root. |

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # One command for every release after the first deployment. Installed as /usr/local/sbin/nguzopay-deploy.
 #
-#   sudo nguzopay-deploy v1.0.1                       API and portal, same tag
+#   sudo nguzopay-deploy v1.0.1                       API (and the portal, if it runs on this server), same tag
 #   sudo nguzopay-deploy --api v1.0.1 --portal v1.0.2 different tags
 #   sudo nguzopay-deploy --api v1.0.1                 API only
 #   sudo nguzopay-deploy --portal v1.0.2              portal only
 #   sudo nguzopay-deploy --rollback                   both back to the previous tag (migrations NOT undone)
 #   sudo nguzopay-deploy --status                     show what is live
 #
+# The portal runs on Vercel in production: when $PORTAL_DIR does not exist, everything here is API only.
 # Works the same on both servers. If /etc/nguzopay/role says "standby", it skips the pre-change backup
 # and stops the services again afterwards, so the standby stays in standby mode.
 # Every run is logged to /var/log/nguzopay-deploy.log (record it in the deployment log too).
@@ -16,6 +17,7 @@ API_DIR=${API_DIR:-/var/www/nguzopay_api}
 PORTAL_DIR=${PORTAL_DIR:-/var/www/nguzopay}
 LOG=/var/log/nguzopay-deploy.log
 ROLE=$(cat /etc/nguzopay/role 2>/dev/null || echo primary)
+HAS_PORTAL=0; [[ -d $PORTAL_DIR/.git ]] && HAS_PORTAL=1
 
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 
@@ -24,11 +26,12 @@ case ${1:-} in
   --status)
     echo "server role: $ROLE"
     echo "API:    $(cat "$API_DIR/REVISION" 2>/dev/null || echo unknown)"
-    echo "portal: $(cat "$PORTAL_DIR/REVISION" 2>/dev/null || echo unknown)"
-    systemctl is-active nguzopay-horizon nguzopay-portal php8.3-fpm nginx | paste -sd' ' | sed 's/^/services (horizon portal php-fpm nginx): /'
+    if [[ $HAS_PORTAL == 1 ]]; then echo "portal: $(cat "$PORTAL_DIR/REVISION" 2>/dev/null || echo unknown)"
+    else echo "portal: not on this server (Vercel)"; fi
+    for s in nguzopay-horizon php8.3-fpm nginx; do echo "$s: $(systemctl is-active $s || true)"; done
     exit 0 ;;
   --rollback) ROLLBACK=1 ;;
-  v*|[0-9a-f]*) API_REF=$1; PORTAL_REF=$1 ;;
+  v*|[0-9a-f]*) API_REF=$1; [[ $HAS_PORTAL == 1 ]] && PORTAL_REF=$1 ;;
   --api|--portal)
     while [[ $# -gt 0 ]]; do
       case $1 in
@@ -41,20 +44,24 @@ case ${1:-} in
 esac
 
 exec > >(tee -a "$LOG") 2>&1
-WHAT="api=${API_REF:--} portal=${PORTAL_REF:--}"; [[ $ROLLBACK == 1 ]] && WHAT="rollback of api and portal"
+WHAT="api=${API_REF:--} portal=${PORTAL_REF:--}"; [[ $ROLLBACK == 1 ]] && WHAT="rollback"
 echo "=== $(date -Is) deploy on $(hostname) ($ROLE) by ${SUDO_USER:-root}: $WHAT"
 [[ $ROLE == standby ]] && export SKIP_BACKUP=1
 
 if [[ $ROLLBACK == 1 ]]; then
   /usr/local/sbin/nguzopay-deploy-api --rollback
-  /usr/local/sbin/nguzopay-deploy-portal --rollback
+  [[ $HAS_PORTAL == 1 ]] && /usr/local/sbin/nguzopay-deploy-portal --rollback
 else
   [[ -n $API_REF ]]    && /usr/local/sbin/nguzopay-deploy-api "$API_REF"
-  [[ -n $PORTAL_REF ]] && /usr/local/sbin/nguzopay-deploy-portal "$PORTAL_REF"
+  if [[ -n $PORTAL_REF ]]; then
+    [[ $HAS_PORTAL == 1 ]] || { echo "No portal on this server ($PORTAL_DIR); it is deployed on Vercel."; exit 1; }
+    /usr/local/sbin/nguzopay-deploy-portal "$PORTAL_REF"
+  fi
 fi
 
 if [[ $ROLE == standby ]]; then
-  systemctl stop nguzopay-horizon nguzopay-portal
+  systemctl stop nguzopay-horizon
+  [[ $HAS_PORTAL == 1 ]] && systemctl stop nguzopay-portal
   echo "standby: services stopped again"
 fi
-echo "=== $(date -Is) done. API: $(cat "$API_DIR/REVISION" 2>/dev/null) | portal: $(cat "$PORTAL_DIR/REVISION" 2>/dev/null)"
+echo "=== $(date -Is) done. API: $(cat "$API_DIR/REVISION" 2>/dev/null)$([[ $HAS_PORTAL == 1 ]] && echo " | portal: $(cat "$PORTAL_DIR/REVISION" 2>/dev/null)")"
