@@ -363,34 +363,40 @@ and `ls -l /var/www/nguzopay_api/.env` shows `-rw------- nguzopay nguzopay`.
 Do **not** remove the other apps' sites or the `default` site if another app relies on it. NguzoPay
 adds its own sites only.
 
-Certificates first, through a temporary port-80-only site:
+Before the certificates, check three things. Each one makes certbot fail:
 
 ```bash
-mkdir -p /var/www/letsencrypt
-tee /etc/nginx/sites-available/nguzopay-acme.conf >/dev/null <<EOF
-server {
-    listen 80;
-    listen [::]:80;
-    server_name $API_HOST $PORTAL_HOST;
-    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
-    location / { return 404; }
-}
-EOF
-ln -sf /etc/nginx/sites-available/nguzopay-acme.conf /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
-
-certbot certonly --webroot -w /var/www/letsencrypt -d $API_HOST    --agree-tos -m ops@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
-certbot certonly --webroot -w /var/www/letsencrypt -d $PORTAL_HOST --agree-tos -m ops@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
+echo "API=[$API_HOST] PORTAL=[$PORTAL_HOST]"      # both filled in? If empty, paste the A2 block again
+dig +short $API_HOST; dig +short $PORTAL_HOST     # both must print THIS server's IP
+grep -rln -e "$API_HOST" -e "$PORTAL_HOST" /etc/nginx/sites-enabled/   # must print nothing
 ```
 
-**✔ Check:** `ls /etc/letsencrypt/live/` lists both hosts. If certbot fails, DNS does not point here
-yet (`dig +short $API_HOST`), or another site already claims these names (`grep -rn "$API_HOST" /etc/nginx/sites-enabled/`).
+If the last command prints a file, another site already uses one of these names. Disable that site
+(`rm /etc/nginx/sites-enabled/<file>`) if it is an old or test site for NguzoPay; otherwise stop and ask.
+
+Get the certificates with certbot's Nginx plugin. It answers Let's Encrypt's check through the
+running Nginx, so it needs no temporary site and does not touch the other apps' sites:
+
+```bash
+apt -y install python3-certbot-nginx
+certbot certonly --nginx -d $API_HOST    --agree-tos -m info@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
+certbot certonly --nginx -d $PORTAL_HOST --agree-tos -m info@nguzo.co.tz --no-eff-email --deploy-hook "systemctl reload nginx"
+```
+
+Use `certonly`, not `certbot --nginx` on its own: NguzoPay's site files already contain the HTTPS
+settings, and certbot must not rewrite them.
+
+**✔ Check:** `ls /etc/letsencrypt/live/` lists `dev.nguzo.co.tz` and `pay.nguzo.co.tz`. If certbot
+fails, the message says which name failed and why; usually DNS (first check above) or port 80
+blocked (`ufw status` must allow 80).
+
+If you already ran the earlier version of this step, remove its temporary site first:
+`rm -f /etc/nginx/sites-enabled/nguzopay-acme.conf && nginx -t && systemctl reload nginx`.
 
 Now the real sites:
 
 ```bash
 cd /var/www/nguzopay_api
-rm /etc/nginx/sites-enabled/nguzopay-acme.conf
 cp deploy/nginx/snippets/*.conf /etc/nginx/snippets/
 cp deploy/nginx/nguzopay-api.conf deploy/nginx/nguzopay-portal.conf /etc/nginx/sites-available/
 sed -i "s/api.example.co.tz/$API_HOST/g; s/pay.example.co.tz/$PORTAL_HOST/g" /etc/nginx/sites-available/nguzopay-{api,portal}.conf
