@@ -488,29 +488,108 @@ sed -i '/nguzopay-backup/ s/^/# /' /etc/cron.d/nguzopay
 **✔ Check:** two minutes later, `tail -n 5 /var/www/nguzopay_api/storage/logs/laravel-$(date +%F).log`
 shows no scheduler errors.
 
-### B14. Smoke test and first admins
+### B14. Smoke test, database, email and SMS
 
 ```bash
 A=/var/www/nguzopay_api/artisan
 sudo -u nguzopay php $A nguzopay:security-check                 # all OK
+sudo -u nguzopay php $A migrate:status | tail -n 5              # every migration "Ran"
 curl -sI https://$API_HOST/up | head -1                         # HTTP/2 200
 curl -s -o /dev/null -w '%{http_code}\n' https://$API_HOST/.env                      # 403 or 404
 curl -s -o /dev/null -w '%{http_code}\n' https://$API_HOST/horizon                   # 403
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://$API_HOST/api/v1/billers/crdb   # 403 (not a CRDB IP)
 curl -s -o /dev/null -w '%{http_code}\n' https://$PORTAL_HOST/login                  # 200 (Vercel)
-sudo -u nguzopay php $A nguzopay:sms-test 07XXXXXXXX             # your phone receives an SMS
 nguzopay-deploy --status
 ```
 
-Then, in the portal: sign up two staff accounts (verify email and phone) and make them platform
-admins. KYC approval needs two different admins (maker-checker):
+**Migrations** already ran in B11: the deploy command runs `migrate --force` on every release, after
+the pre-change backup. `migrate:status` only confirms it.
+
+**Seeds: none in production.** `database/seeders/DatabaseSeeder.php` creates local demo users with the
+password `password123` and refuses to run when `APP_ENV=production`. Never run `db:seed` on this
+server. NguzoPay needs no reference data: everything else is created through the portal.
+
+**Email and SMS.** Every sign-up, email verification, password reset and two-step code depends on
+these, so test both before creating any account:
 
 ```bash
-sudo -u nguzopay php $A nguzopay:admin ops1@nguzo.co.tz
-sudo -u nguzopay php $A nguzopay:admin ops2@nguzo.co.tz
+sudo -u nguzopay php $A nguzopay:mail-test you@nguzo.co.tz     # "Accepted by the mail server", then check the inbox (and spam)
+sudo -u nguzopay php $A nguzopay:sms-test 07XXXXXXXX            # "Accepted by DarSMS", then check the phone
 ```
 
-Check from outside: `https://www.ssllabs.com/ssltest/` for both hosts (target A or A+).
+If your release does not have `nguzopay:mail-test` yet (added 2 Dec 2026), use:
+
+```bash
+sudo -u nguzopay php $A tinker --execute="Mail::raw('NguzoPay test email', fn (\$m) => \$m->to('you@nguzo.co.tz')->subject('NguzoPay email test'));"
+```
+
+| Result | Meaning and fix |
+|---|---|
+| Email: `Connection refused` / `timed out` | Wrong `MAIL_HOST`/`MAIL_PORT`, or the provider blocks outgoing SMTP (Contabo may block port 25: use 587 or 465) |
+| Email: `535` / `Authentication failed` | Wrong `MAIL_USERNAME`/`MAIL_PASSWORD` |
+| Email accepted but never arrives, or lands in spam | The sending domain needs SPF and DKIM records for `nguzo.co.tz` (ask the mail provider for the values); `MAIL_FROM_ADDRESS` must be on that domain |
+| Email: `MAIL_MAILER=log` | `.env` still has the development mailer: set `MAIL_MAILER=smtp` |
+| SMS: `log` driver | `.env` has `SMS_DRIVER=log` (the security check also fails): set `darsms` |
+| SMS rejected / not delivered | Check `DARSMS_API_KEY`, and that the sender ID (`SMS_DEFAULT_SENDER_ID`) is approved by DarSMS |
+
+After changing `.env`, run `sudo -u nguzopay php $A optimize` and test again.
+
+### B15. First users, roles and access
+
+There are two separate kinds of access. Neither needs any seeding.
+
+**1. Nguzo back-office (platform admins).** One level: an account either is a platform admin or not
+(`is_platform_admin`). Admins use the Admin area of the portal: KYC review, merchants, payments,
+payouts, pricing, suspensions, audit log, and adding or removing other admins. Every action that
+changes something needs two-step verification and is written to the audit log. KYC approval is
+maker-checker: one admin recommends, a **different** admin decides, so you need at least two.
+
+Create the first two (the founding admins) from the server:
+
+1. Each person signs up at `https://pay.nguzo.co.tz` with their work email, verifies the email and
+   phone, and turns on two-step verification (profile settings).
+2. On the server:
+
+```bash
+sudo -u nguzopay php $A nguzopay:admin richnald@nguzo.co.tz      # use the real addresses
+sudo -u nguzopay php $A nguzopay:admin maombi@nguzo.co.tz
+```
+
+3. Each signs out and in again: the Admin area appears.
+
+Every **later** admin is added in the portal (Admin → Staff → add, with a reason), not on the server.
+The person must have signed up and verified their email first. To remove access: Admin → Staff, or
+`nguzopay:admin <email> --revoke` on the server.
+
+> **There is no separate "super admin" or "support" level in the back-office yet.** Every platform
+> admin can approve KYC, process payouts, change pricing and add or remove other admins. So:
+> give platform admin only to the 2–3 people who need it; the internal support team does **not** get
+> it (they help merchants by phone/email and pass anything that needs the back-office to an admin).
+> Server access (the `nguzopay:admin` command) is the only "super admin" step today. A role split
+> (super admin, operations, finance, read-only support) is a planned improvement.
+
+**2. Clients (merchants and their staff).** Each business manages its own people; Nguzo does not
+create these accounts:
+
+1. The merchant signs up on the portal and registers their business: they become its **Owner**.
+2. They upload the KYC documents; one Nguzo admin recommends, another decides. The business becomes
+   active and can collect payments.
+3. The owner invites their staff (portal → Team) with one of these roles:
+
+| Role | Can |
+|---|---|
+| Owner | Everything, including managing all staff (one per business, set at registration) |
+| Admin | Everything; manages staff below Admin |
+| Finance | View business, staff, audit log and payments; collect payments; billing; request payouts |
+| Developer | View business, staff and payments; manage API keys |
+| Support | View business, staff and payments; collect payments |
+| Viewer | View business, staff and payments |
+
+Owner, Admin and Finance must use two-step verification (they move money or hold keys).
+
+**✔ Check:** both founding admins see the Admin area; a test merchant can sign up and receives the
+verification email and SMS code. Check from outside: `https://www.ssllabs.com/ssltest/` for
+`dev.nguzo.co.tz` (target A or A+).
 
 ---
 
@@ -648,11 +727,11 @@ the bucket has the set and the daily check is green.
 
 ## Part E. Go-live checklist
 
-- [ ] B14 smoke tests all pass; `nguzopay:security-check` is all OK.
+- [ ] B14 smoke tests all pass; `nguzopay:security-check` is all OK; test email and SMS arrive.
+- [ ] Two founding platform admins created (B15), both with two-step verification.
 - [ ] The other apps on the server still work.
 - [ ] SSL Labs grade A or A+ for `dev.nguzo.co.tz`.
 - [ ] Vercel portal points at `https://dev.nguzo.co.tz` (B12) and sign-in works.
-- [ ] Two platform admins exist and both have signed in with two-step verification.
 - [ ] Payment provider callback URLs in each provider's dashboard point to `https://dev.nguzo.co.tz/...`.
 - [ ] Hourly and daily backups green in Healthchecks; restore test passed on the standby.
 - [ ] `APP_KEY`, `VAULT_KEY_V1`, database and Redis passwords and the age private key are in the
