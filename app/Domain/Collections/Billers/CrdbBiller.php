@@ -48,7 +48,7 @@ class CrdbBiller
             return $error;
         }
 
-        [$control, $error] = $this->resolve((string) ($data['paymentReference'] ?? ''));
+        [$control, $error] = $this->resolve((string) ($data['paymentReference'] ?? ''), verifying: true);
         if ($error) {
             return $error;
         }
@@ -177,9 +177,9 @@ class CrdbBiller
     }
 
     /** @return array{0: ?ControlNumber, 1: ?StandardBillsResult} */
-    private function resolve(string $reference): array
+    private function resolve(string $reference, bool $verifying = false): array
     {
-        [$control, $reason] = $this->lookup->resolve($reference);
+        [$control, $reason] = $this->lookup->resolve($reference, $verifying ? 'crdb' : null);
 
         return match ($reason) {
             null => [$control, null],

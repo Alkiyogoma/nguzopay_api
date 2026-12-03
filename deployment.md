@@ -668,6 +668,24 @@ every provider, what is still missing in `.env` and the exact URLs below.
 | Azampay Bill Pay | Name lookup, payment, status check | `https://dev.nguzo.co.tz/api/v1/billers/azampay/{name-lookup,payment,status-check}` |
 | CRDB, NMB | Given to the bank's integration team | see Admin → Integrations |
 
+**Businesses with their own keys (D-043).** Under the Azampay and Selcom partnerships, each business
+connects its own account in the portal (Business → Payment providers); NguzoPay's `.env` keys are only
+for businesses that use NguzoPay's account. Nothing to configure on the server, except the own-account
+prices: 0.5% per payment (rate card with account "Own", Admin → Rate cards) and TZS 500 per payout
+(`PAYOUT_OWN_FEE_FIXED`). Fees are billed on the 1st (`nguzopay:fees:statements`, 03:00) and due by the
+3rd (`NGUZOPAY_BILL_DUE_DAY`); the bill is emailed and texted, with a reminder on the due date
+(`nguzopay:fees:remind`, 08:00). Before the first bill, set in `.env`:
+
+```dotenv
+NGUZOPAY_HOUSE_BUSINESS=0001      # NGUZO's own business on the platform (merchant code): bills become its invoices, payable online
+NGUZOPAY_BILL_PAY_TO="CRDB 015xxxxxxx, NGUZO Innovations Ltd"   # printed on the bill for bank transfers
+```
+
+NGUZO's own business must be verified and use NguzoPay's Snippe/Azampay accounts (Business → Payment
+providers), so businesses can pay bills by mobile money or control number; it is never charged NguzoPay's
+fee. Bills paid online close themselves; finance records transfers or waives bills in Admin → Fee statements. Each Azampay own account must paste its own callback URL (shown after connecting)
+into its Azampay dashboard; Snippe and Selcom get theirs with every request.
+
 **Snippe API key scopes.** Create one key for production with `collection:read`, `collection:create`
 and, for payouts, `disbursement:read` and `disbursement:create`. A key without a scope answers
 `403 insufficient_scope`. Payouts are paid from NguzoPay's Snippe balance (amount + Snippe's fee), so

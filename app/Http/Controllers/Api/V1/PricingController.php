@@ -41,6 +41,8 @@ class PricingController extends Controller
             'data' => $cards->map(fn (RateCard $c) => $this->card($c)),
             'channels' => collect(RateCard::CHANNELS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
             'providers' => collect(RateCard::PROVIDERS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
+            'accounts' => collect(RateCard::ACCOUNTS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
+            'own_default' => ['fee_bps' => (int) config('nguzopay.pricing.own_fee_bps'), 'fee_fixed' => (int) config('nguzopay.pricing.own_fee_fixed')],
             'default' => ['fee_bps' => (int) config('nguzopay.pricing.fee_bps'), 'fee_fixed' => (int) config('nguzopay.pricing.fee_fixed')],
         ]);
     }
@@ -50,7 +52,7 @@ class PricingController extends Controller
         $data = $this->validated($request);
         $this->ensureUnique($data);
 
-        $card = RateCard::create(collect($data)->except('reason')->all() + ['updated_by' => $request->user()->id]);
+        $card = RateCard::create(collect($data)->except('reason')->all() + ['account' => RateCard::PLATFORM, 'updated_by' => $request->user()->id]);
         $this->audit->record('rate_card.created', $card, ['card' => $this->card($card), 'reason' => $data['reason']], actor: $request->user(), business: $card->business);
 
         return response()->json(['data' => $this->card($card->load('business'))], 201);
@@ -85,9 +87,10 @@ class PricingController extends Controller
             'channel' => ['nullable', Rule::in(array_keys(RateCard::CHANNELS))],
             'provider' => ['nullable', Rule::in(array_keys(RateCard::PROVIDERS))],
             'amount' => ['required', 'integer', 'min:1', 'max:10000000000'],
+            'account' => ['nullable', Rule::in(array_keys(RateCard::ACCOUNTS))],
         ]);
         $business = isset($data['business_id']) ? Business::find($data['business_id']) : null;
-        $q = $this->fees->quote($business, $data['amount'], $data['provider'] ?? null, $data['channel'] ?? null);
+        $q = $this->fees->quote($business, $data['amount'], $data['provider'] ?? null, $data['channel'] ?? null, $data['account'] ?? RateCard::PLATFORM);
 
         return response()->json(['data' => ['fee' => $q['fee'], 'source' => $q['source'], 'card' => $q['card'] ? $this->card($q['card']) : null]]);
     }
@@ -131,6 +134,7 @@ class PricingController extends Controller
             'business_id' => [$card ? 'prohibited' : 'nullable', 'string', 'exists:businesses,id'],
             'channel' => [$req, 'nullable', Rule::in(array_keys(RateCard::CHANNELS))],
             'provider' => [$req, 'nullable', Rule::in(array_keys(RateCard::PROVIDERS))],
+            'account' => [$card ? 'prohibited' : 'nullable', Rule::in(array_keys(RateCard::ACCOUNTS))],
             'fee_bps' => [$card ? 'sometimes' : 'required', 'integer', 'min:0', 'max:1000'],
             'fee_fixed' => [$card ? 'sometimes' : 'required', 'integer', 'min:0', 'max:100000'],
             'min_fee' => ['nullable', 'integer', 'min:0', 'max:1000000'],
@@ -154,7 +158,9 @@ class PricingController extends Controller
         $channel = array_key_exists('channel', $data) ? $data['channel'] : $card?->channel;
         $provider = array_key_exists('provider', $data) ? $data['provider'] : $card?->provider;
 
+        $account = $card ? $card->account : ($data['account'] ?? RateCard::PLATFORM);
         $exists = RateCard::query()
+            ->where('account', $account)
             ->when($businessId, fn ($q) => $q->where('business_id', $businessId), fn ($q) => $q->whereNull('business_id'))
             ->when($channel, fn ($q) => $q->where('channel', $channel), fn ($q) => $q->whereNull('channel'))
             ->when($provider, fn ($q) => $q->where('provider', $provider), fn ($q) => $q->whereNull('provider'))
@@ -175,6 +181,7 @@ class PricingController extends Controller
             'business' => $c->business_id ? ['id' => $c->business_id, 'name' => $c->business?->displayName(), 'merchant_code' => $c->business?->code] : null,
             'channel' => $c->channel,
             'provider' => $c->provider,
+            'account' => $c->account ?? RateCard::PLATFORM,
             'fee_bps' => $c->fee_bps,
             'fee_fixed' => $c->fee_fixed,
             'min_fee' => $c->min_fee,

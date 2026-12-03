@@ -39,10 +39,10 @@ class PaymentReconciler
             ->orderBy('id')
             ->chunkById(100, function ($attempts) use (&$replayed, &$settled) {
                 foreach ($attempts as $attempt) {
-                    if (! $this->providers->isEnabled($attempt->provider)) {
+                    if (! $this->providers->canServe($attempt)) {
                         continue;
                     }
-                    $provider = $this->providers->get($attempt->provider);
+                    $provider = $this->providers->forAttempt($attempt);
                     if (! $provider instanceof RecoverableProvider
                         || $attempt->created_at->lt(now()->subMinutes($provider->maxPendingMinutes() + 60))) {
                         continue;
@@ -67,7 +67,7 @@ class PaymentReconciler
     private function replay(PaymentAttempt $attempt, RecoverableProvider $provider): bool
     {
         /** @var InitiationResult $result */
-        $result = $this->providers->get($attempt->provider)->initiate($attempt, $attempt->intent);
+        $result = $this->providers->forAttempt($attempt)->initiate($attempt, $attempt->intent);
 
         if ($result->providerReference) {
             $attempt->forceFill(['provider_reference' => $result->providerReference, 'error_kind' => null, 'message' => null])->save();
@@ -99,6 +99,7 @@ class PaymentReconciler
             // otherwise abort any surrounding transaction, not just this statement.
             $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => $attempt->provider,
+                'provider_connection_id' => $attempt->provider_connection_id,
                 'event_key' => mb_substr($notification->eventKey, 0, 190),
                 'event_type' => $notification->eventType,
                 'signature_ok' => true, // authenticated pull from the provider's API

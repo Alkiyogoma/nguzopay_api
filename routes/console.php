@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Billing\Services\FeeStatementService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 
@@ -70,6 +71,17 @@ Artisan::command('nguzopay:developers:prune', function () {
 Schedule::command('nguzopay:webhooks:retry')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('nguzopay:developers:prune')->dailyAt('02:30')->onOneServer();
 Schedule::command('nguzopay:payments:reconcile')->everyMinute()->withoutOverlapping();
+Artisan::command('nguzopay:fees:statements {--month= : YYYY-MM, default last month}', function (FeeStatementService $statements) {
+    $month = $this->option('month') ? CarbonImmutable::createFromFormat('!Y-m', $this->option('month'), config('nguzopay.settlement.timezone')) : null;
+    $issued = $statements->close($month);
+    $this->info($issued->count().' fee statement(s) issued, TZS '.number_format($issued->sum('total')).'.');
+})->purpose("Monthly statements of NguzoPay's fees on businesses' own provider accounts (D-043)");
+Schedule::command('nguzopay:fees:statements')->monthlyOn(1, '03:00')->withoutOverlapping()->onOneServer();
+Artisan::command('nguzopay:fees:remind', function (FeeStatementService $statements) {
+    $this->info($statements->remind().' bill reminder(s) sent.');
+})->purpose('Remind businesses whose monthly bill is due today and still open (D-045)');
+Schedule::command('nguzopay:fees:remind')->dailyAt('08:00')->withoutOverlapping()->onOneServer();
+
 Schedule::command('nguzopay:payouts:check-rails')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 Schedule::command('nguzopay:settlements:close')
     ->dailyAt((string) config('nguzopay.settlement.cutoff'))

@@ -22,6 +22,8 @@ use Throwable;
  */
 class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 {
+    use UsesProviderAccount;
+
     private const TOKEN_CACHE = 'azampay:token';
 
     private const KEY_CACHE = 'azampay:callback-public-key';
@@ -29,6 +31,21 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
     public function code(): string
     {
         return 'azampay';
+    }
+
+    public function checkCredentials(): ?string
+    {
+        if (! $this->cfg('app_name') || ! $this->cfg('client_id') || ! $this->cfg('client_secret')) {
+            return 'Enter the app name, client ID and client secret.';
+        }
+
+        try {
+            $this->accessToken(fresh: true);
+        } catch (Throwable $e) {
+            return str_contains($e->getMessage(), 'rejected') ? 'Azampay refused these keys.' : 'Azampay did not answer. Try again.';
+        }
+
+        return null;
     }
 
     public function limits(): array
@@ -63,7 +80,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 
     public function bankCheckoutEnabled(): bool
     {
-        return (bool) config('nguzopay.payments.azampay.bank_checkout');
+        return (bool) $this->cfg('bank_checkout');
     }
 
     /**
@@ -136,7 +153,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
         $signature = (string) ($data['signature'] ?? '');
 
         if ($signature === '') {
-            if (! config('nguzopay.payments.azampay.allow_unsigned') || app()->isProduction()) {
+            if (! $this->cfg('allow_unsigned') || app()->isProduction()) {
                 throw new InvalidNotification('Azampay callback has no signature.');
             }
         } elseif (! $this->verify($data, $signature)) {
@@ -178,7 +195,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
         }
 
         $candidates = array_unique([
-            implode('', array_map(fn ($f) => (string) ($data[$f] ?? ''), config('nguzopay.payments.azampay.signature_fields'))),
+            implode('', array_map(fn ($f) => (string) ($data[$f] ?? ''), $this->cfg('signature_fields'))),
             ($data['utilityref'] ?? '').($data['externalreference'] ?? ''),
         ]);
 
@@ -192,7 +209,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
                     return true;
                 }
             }
-            if (config('nguzopay.payments.azampay.public_key')) {
+            if ($this->cfg('public_key')) {
                 break; // pinned key: nothing to refresh
             }
         }
@@ -202,15 +219,15 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 
     private function publicKey(bool $refresh): ?string
     {
-        if ($pinned = config('nguzopay.payments.azampay.public_key')) {
+        if ($pinned = $this->cfg('public_key')) {
             return str_replace('\n', "\n", (string) $pinned);
         }
 
         if ($refresh) {
-            Cache::forget(self::KEY_CACHE);
+            Cache::forget($this->accountCacheKey(self::KEY_CACHE));
         }
 
-        return Cache::remember(self::KEY_CACHE, now()->addDay(), function () {
+        return Cache::remember($this->accountCacheKey(self::KEY_CACHE), now()->addDay(), function () {
             try {
                 $response = $this->send(fn (PendingRequest $http) => $http->get('/azampay/v1/public-key', ['format' => 'Pem']));
             } catch (Throwable) {
@@ -227,7 +244,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
         $response = $call($this->http($token ?? $this->token()));
 
         if ($response->status() === 401) {
-            Cache::forget(self::TOKEN_CACHE);
+            Cache::forget($this->accountCacheKey(self::TOKEN_CACHE));
             $response = $call($this->http($this->token()));
         }
 
@@ -236,7 +253,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 
     private function http(string $token): PendingRequest
     {
-        $config = config('nguzopay.payments.azampay');
+        $config = $this->cfg();
 
         return Http::baseUrl($config['base_url'])
             ->withToken($token)
@@ -252,7 +269,7 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
     public function accessToken(bool $fresh = false): string
     {
         if ($fresh) {
-            Cache::forget(self::TOKEN_CACHE);
+            Cache::forget($this->accountCacheKey(self::TOKEN_CACHE));
         }
 
         return $this->token();
@@ -260,12 +277,12 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 
     private function token(): string
     {
-        $cached = Cache::get(self::TOKEN_CACHE);
+        $cached = Cache::get($this->accountCacheKey(self::TOKEN_CACHE));
         if ($cached) {
             return $cached;
         }
 
-        $config = config('nguzopay.payments.azampay');
+        $config = $this->cfg();
         $response = Http::baseUrl($config['auth_url'])->acceptJson()->asJson()->timeout($config['timeout'])
             ->post('/AppRegistration/GenerateToken', [
                 'appName' => $config['app_name'],
@@ -277,10 +294,10 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
         if (! $response->successful() || ! is_string($token) || $token === '') {
             // 423 = invalid app details or an expired client secret (Azampay schema).
             $why = $response->status() === 423 ? 'the client secret is invalid or expired' : 'HTTP '.$response->status();
-            throw new RuntimeException("Azampay rejected NguzoPay's credentials ({$why}).");
+            throw new RuntimeException('Azampay rejected '.$this->accountOwner()." credentials ({$why}).");
         }
 
-        Cache::put(self::TOKEN_CACHE, $token, $this->tokenExpiry($response->json('data.expire')));
+        Cache::put($this->accountCacheKey(self::TOKEN_CACHE), $token, $this->tokenExpiry($response->json('data.expire')));
 
         return $token;
     }

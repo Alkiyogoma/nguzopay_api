@@ -26,6 +26,8 @@ use Illuminate\Support\Facades\Log;
  */
 class SelcomProvider implements CollectionProvider, RecoverableProvider
 {
+    use UsesProviderAccount;
+
     /** Result codes (docs "API Response"): 000 success; 111/927 in progress; 999 ambiguous; anything else failed. */
     private const IN_PROGRESS = ['111', '927'];
 
@@ -34,6 +36,22 @@ class SelcomProvider implements CollectionProvider, RecoverableProvider
     public function code(): string
     {
         return 'selcom';
+    }
+
+    public function checkCredentials(): ?string
+    {
+        if (! $this->cfg('vendor') || ! $this->cfg('api_key') || ! $this->cfg('api_secret')) {
+            return 'Enter the vendor ID, API key and API secret.';
+        }
+
+        // Ask about an order that does not exist: wrong keys answer 401/403, right keys "not found".
+        try {
+            $response = $this->call('get', '/v1/checkout/order-status', ['order_id' => 'NGZCHECK'.now()->format('YmdHis')]);
+        } catch (ConnectionException) {
+            return 'Selcom did not answer. Try again.';
+        }
+
+        return in_array($response->status(), [401, 403], true) ? 'Selcom refused these keys.' : null;
     }
 
     public function limits(): array
@@ -48,7 +66,7 @@ class SelcomProvider implements CollectionProvider, RecoverableProvider
 
     public function maxPendingMinutes(): int
     {
-        return (int) config('nguzopay.payments.selcom.expiry_minutes');
+        return (int) $this->cfg('expiry_minutes');
     }
 
     public function canReplayInitiation(): bool
@@ -141,7 +159,7 @@ class SelcomProvider implements CollectionProvider, RecoverableProvider
 
     private function orderPayload(PaymentAttempt $attempt, PaymentIntent $intent): array
     {
-        $config = config('nguzopay.payments.selcom');
+        $config = $this->cfg();
         $customer = $intent->customer;
 
         return [
@@ -254,7 +272,7 @@ class SelcomProvider implements CollectionProvider, RecoverableProvider
      */
     private function call(string $method, string $path, array $data): Response
     {
-        $config = config('nguzopay.payments.selcom');
+        $config = $this->cfg();
         $timestamp = now('Africa/Dar_es_Salaam')->format('c');
         $fields = array_keys($data);
 
@@ -283,12 +301,12 @@ class SelcomProvider implements CollectionProvider, RecoverableProvider
 
     private function webhookUrl(string $orderId): string
     {
-        return config('nguzopay.payments.webhook_base_url').'/api/v1/webhooks/selcom?token='.$this->webhookToken($orderId);
+        return $this->callbackUrl('selcom').'?token='.$this->webhookToken($orderId);
     }
 
     private function webhookToken(string $orderId): string
     {
-        $secret = (string) (config('nguzopay.payments.selcom.webhook_secret') ?: config('app.key'));
+        $secret = (string) ($this->cfg('webhook_secret') ?: config('app.key'));
 
         return hash_hmac('sha256', 'selcom-order:'.$orderId, $secret);
     }

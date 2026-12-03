@@ -3,6 +3,7 @@
 namespace App\Domain\Payouts\Models;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\Settlement;
 use App\Domain\Identity\Models\User;
@@ -39,6 +40,12 @@ class Payout extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class)->withTrashed();
+    }
+
+    /** The business's own provider account it was sent from; null = NguzoPay's money (D-043). */
+    public function connection(): BelongsTo
+    {
+        return $this->belongsTo(ProviderConnection::class, 'provider_connection_id');
     }
 
     public function settlement(): BelongsTo

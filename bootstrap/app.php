@@ -12,7 +12,10 @@ use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -42,4 +45,17 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*') || $request->expectsJson());
         $exceptions->dontFlash(['current_password', 'password', 'password_confirmation', 'code']);
+
+        // Merchant API: every error is {"message", "code"} (+ "errors" for validation), and never
+        // names internal classes (documented in the portal's API docs).
+        $merchant = fn (Request $request) => $request->is('api/v1/merchant/*');
+        $exceptions->render(function (ValidationException $e, Request $request) use ($merchant) {
+            return $merchant($request) ? response()->json(['message' => $e->getMessage(), 'code' => 'validation_failed', 'errors' => $e->errors()], $e->status) : null;
+        });
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) use ($merchant) {
+            return $merchant($request) ? response()->json(['message' => 'Not found.', 'code' => 'not_found'], 404) : null;
+        });
+        $exceptions->render(function (ThrottleRequestsException $e, Request $request) use ($merchant) {
+            return $merchant($request) ? response()->json(['message' => 'Too many requests. Slow down and retry after the Retry-After seconds.', 'code' => 'rate_limited'], 429, $e->getHeaders()) : null;
+        });
     })->create();

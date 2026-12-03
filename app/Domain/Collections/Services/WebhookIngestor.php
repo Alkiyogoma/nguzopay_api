@@ -2,6 +2,7 @@
 
 namespace App\Domain\Collections\Services;
 
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Jobs\ProcessInboundEvent;
 use App\Domain\Collections\Models\InboundEvent;
 use App\Domain\Collections\Providers\InvalidNotification;
@@ -23,9 +24,11 @@ class WebhookIngestor
     public function __construct(private readonly ProviderRegistry $providers) {}
 
     /** @return array{status: string, http: int} */
-    public function ingest(string $provider, Request $request): array
+    public function ingest(string $provider, Request $request, ?ProviderConnection $connection = null): array
     {
-        $adapter = $this->providers->get($provider);
+        // A business's own account has its own URL and its own webhook secret (D-043).
+        $adapter = $this->providers->for($provider, $connection);
+        $connectionId = $connection?->id;
         $payload = Arr::except(json_decode($request->getContent(), true) ?: $request->all(), self::REDACT);
 
         try {
@@ -33,6 +36,7 @@ class WebhookIngestor
         } catch (InvalidNotification $e) {
             InboundEvent::create([
                 'provider' => $provider,
+                'provider_connection_id' => $connectionId,
                 'event_key' => null,
                 'signature_ok' => false,
                 'payload' => $payload,
@@ -49,6 +53,7 @@ class WebhookIngestor
             // otherwise abort any surrounding transaction, not just this statement.
             $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => $provider,
+                'provider_connection_id' => $connectionId,
                 'event_key' => mb_substr($notification->eventKey, 0, 190),
                 'event_type' => $notification->eventType,
                 'signature_ok' => true,

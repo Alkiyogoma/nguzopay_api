@@ -5,11 +5,13 @@ namespace App\Domain\Collections\Services;
 use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
+use App\Domain\Billing\Pricing\RateCard;
 use App\Domain\Billing\Services\AllocationService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Developers\Webhooks\WebhookDispatcher;
 use App\Domain\Developers\Webhooks\WebhookPayloads;
+use App\Domain\Ledger\Enums\AccountType;
 use App\Domain\Ledger\Services\Ledger;
 use App\Domain\Notifications\Services\SmsNotifier;
 use App\Domain\Platform\Services\AuditLogger;
@@ -42,15 +44,27 @@ class PaymentRecorder
         $amount = (int) $attributes['amount'];
         // A manual payment never passed through NguzoPay: no fees, no ledger entry, no settlement.
         $offPlatform = ($attributes['provider'] ?? null) === Payment::MANUAL;
-        $providerFee = $offPlatform ? 0 : ($reportedProviderFee ?? $this->fees->estimatedProviderFee($attributes['provider'], $amount));
-        $split = $offPlatform ? ['provider_fee' => 0, 'platform_fee' => 0, 'net' => $amount] : $this->fees->split($business, $amount, $providerFee, $attributes['provider'] ?? null, $attributes['channel'] ?? null);
+        // Paid into the business's own provider account (D-043): the money never reaches NguzoPay.
+        // The provider's fee is the business's own cost; NguzoPay's fee is owed and billed monthly.
+        $ownAccount = ! $offPlatform && ! empty($attributes['own_account']);
+        $providerFee = $offPlatform ? 0 : ($reportedProviderFee ?? ($ownAccount ? 0 : $this->fees->estimatedProviderFee($attributes['provider'], $amount)));
+        $split = match (true) {
+            $offPlatform => ['provider_fee' => 0, 'platform_fee' => 0, 'net' => $amount],
+            $ownAccount => [
+                'provider_fee' => min($providerFee, $amount),
+                'platform_fee' => $this->fees->platformFee($business, $amount, $attributes['provider'] ?? null, $attributes['channel'] ?? null, RateCard::OWN),
+                'net' => $amount - min($providerFee, $amount),
+            ],
+            default => $this->fees->split($business, $amount, $providerFee, $attributes['provider'] ?? null, $attributes['channel'] ?? null),
+        };
 
         $payment = Payment::create($attributes + [
             'business_id' => $business->id,
             'customer_id' => $customer?->id,
             'receipt_number' => $this->receiptNumber(),
             'provider_fee' => $split['provider_fee'],
-            'provider_fee_estimated' => ! $offPlatform && $reportedProviderFee === null,
+            'provider_fee_estimated' => ! $offPlatform && ! $ownAccount && $reportedProviderFee === null,
+            'own_account' => $ownAccount,
             'platform_fee' => $split['platform_fee'],
             'net_amount' => $split['net'],
             'status' => 'succeeded',
@@ -74,7 +88,15 @@ class PaymentRecorder
         $payment->forceFill(['allocated_amount' => $allocated, 'credited_amount' => $credited])->save();
 
         // NguzoPay's books: the provider holds gross − its fee; we owe the merchant the net; the rest is our fee.
-        if (! $offPlatform) {
+        if ($ownAccount) {
+            if ($split['platform_fee'] > 0) {
+                // Only NguzoPay's fee is NguzoPay's business: the business owes it until the monthly statement is paid.
+                $this->ledger->post('payment.own_fee', $payment, [
+                    [$this->ledger->account("fee_receivable:{$business->id}", AccountType::Asset, $business->id), $split['platform_fee'], 0],
+                    [$this->ledger->feeRevenue(), 0, $split['platform_fee']],
+                ], "Fee on own-account payment {$payment->id}");
+            }
+        } elseif (! $offPlatform) {
             $this->ledger->post('payment.captured', $payment, [
                 [$this->ledger->providerClearing($attributes['provider']), $amount - $split['provider_fee'], 0],
                 [$this->ledger->merchantPayable($business), 0, $split['net']],

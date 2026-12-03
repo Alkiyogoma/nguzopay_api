@@ -226,12 +226,34 @@ return [
     'pricing' => [
         'fee_bps' => (int) env('NGUZOPAY_FEE_BPS', 0),
         'fee_fixed' => (int) env('NGUZOPAY_FEE_FIXED', 0),
+        // Payments to a business's own provider account (D-043): fee billed monthly, unless a rate card says otherwise.
+        'own_fee_bps' => (int) env('NGUZOPAY_OWN_FEE_BPS', 50), // 0.5%; the "own" rate card in Admin → Rate cards wins
+        'own_fee_fixed' => (int) env('NGUZOPAY_OWN_FEE_FIXED', 0),
+    ],
+
+    // The monthly bill for own-account fees (D-045): issued on the 1st, due by the 3rd.
+    'billing' => [
+        'due_day' => (int) env('NGUZOPAY_BILL_DUE_DAY', 3),
+        // How businesses pay NguzoPay, printed on every bill (e.g. "CRDB 015xxxxxxx, NGUZO Innovations Ltd").
+        'pay_to' => env('NGUZOPAY_BILL_PAY_TO'),
+        'email' => env('NGUZOPAY_BILLING_EMAIL', 'billing@nguzo.co.tz'),
+        // NGUZO's own business on the platform (merchant code). Each bill becomes one of its invoices,
+        // so businesses pay by mobile money (NguzoPay's Snippe/Azampay) or control number. Empty = manual only.
+        'house_business' => env('NGUZOPAY_HOUSE_BUSINESS'),
     ],
 
     // Withdrawals (D-027): paid by NGUZO finance until the payout rails (P3).
     'payouts' => [
         'min_amount' => (int) env('PAYOUT_MIN_AMOUNT', 1000),
         'fee_fixed' => (int) env('PAYOUT_FEE_FIXED', 0),
+        // Withdrawal fee by the NguzoPay-account provider that pays it (D-044); the cheapest that can pay wins.
+        'provider_fees' => [
+            'snippe' => (int) env('PAYOUT_FEE_SNIPPE', 2000),
+            'selcom' => (int) env('PAYOUT_FEE_SELCOM', 2000),
+            'azampay' => (int) env('PAYOUT_FEE_AZAMPAY', 500),
+        ],
+        // NguzoPay's fee per payout a business sends from its own provider account (D-043), billed monthly.
+        'own_fee_fixed' => (int) env('PAYOUT_OWN_FEE_FIXED', 500),
     ],
 
     // T+0 sweep (D-016): payments up to the daily cut-off settle the same day.

@@ -33,6 +33,7 @@ class Payment extends Model
             'credited_amount' => 'integer',
             'paid_at' => 'datetime',
             'details' => 'array',
+            'own_account' => 'boolean',
         ];
     }
 
@@ -62,7 +63,8 @@ class Payment extends Model
     /** Money NguzoPay actually holds for the merchant: swept at T+0. Manual payments never are. */
     public function scopeSettleable(Builder $q): void
     {
-        $q->where('payments.status', 'succeeded')->where('payments.provider', '!=', self::MANUAL);
+        // Manual payments and payments to the business's own provider account never reach NguzoPay.
+        $q->where('payments.status', 'succeeded')->where('payments.provider', '!=', self::MANUAL)->where('payments.own_account', false);
     }
 
     public function customer(): BelongsTo

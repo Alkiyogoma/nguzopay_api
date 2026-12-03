@@ -2,6 +2,7 @@
 
 namespace App\Domain\Payouts\Rails;
 
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Payouts\Models\Payout;
 
 /**
@@ -14,6 +15,9 @@ interface DisbursementRail
     public function code(): string;
 
     public function label(): string;
+
+    /** A copy acting for this account: NguzoPay's (null) or a business's own keys (D-043). */
+    public function forConnection(?ProviderConnection $connection): static;
 
     /** Null when this rail can send the payout; otherwise why not. */
     public function cannotSend(Payout $payout): ?string;

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Collections\Providers;
 
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Models\PaymentAttempt;
 use App\Domain\Collections\Models\PaymentIntent;
 use Illuminate\Http\Request;
@@ -32,4 +33,12 @@ interface CollectionProvider
      * @throws InvalidNotification when the signature or timestamp is wrong
      */
     public function parseNotification(Request $request): ProviderNotification;
+
+    /** A copy acting for this account: NguzoPay's (null) or a business's own keys (D-043). */
+    public function forConnection(?ProviderConnection $connection): static;
+
+    public function connection(): ?ProviderConnection;
+
+    /** Check the current account's keys with a harmless call: null when they work, else why not. */
+    public function checkCredentials(): ?string;
 }

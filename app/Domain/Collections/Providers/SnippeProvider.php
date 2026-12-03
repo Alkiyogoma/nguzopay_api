@@ -20,12 +20,34 @@ use Illuminate\Support\Facades\Log;
  */
 class SnippeProvider implements CollectionProvider, RecoverableProvider
 {
+    use UsesProviderAccount;
+
     /** Webhooks older than this are refused (replay protection). */
     private const TOLERANCE_SECONDS = 300;
 
     public function code(): string
     {
         return 'snippe';
+    }
+
+    public function checkCredentials(): ?string
+    {
+        if (! $this->cfg('api_key') || ! $this->cfg('webhook_secret')) {
+            return 'Enter the API key and the webhook secret.';
+        }
+
+        try {
+            $response = $this->http()->get('/v1/payments/balance');
+        } catch (ConnectionException) {
+            return 'Snippe did not answer. Try again.';
+        }
+
+        return match (true) {
+            $response->successful() => null,
+            $response->status() === 401 => 'Snippe refused this API key.',
+            $response->status() === 403 => 'This API key needs the collection:read scope.',
+            default => 'Snippe answered '.$response->status().'. Try again.',
+        };
     }
 
     public function limits(): array
@@ -50,7 +72,7 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
 
     public function initiate(PaymentAttempt $attempt, PaymentIntent $intent): InitiationResult
     {
-        $config = config('nguzopay.payments.snippe');
+        $config = $this->cfg();
         [$first, $last] = $intent->customer->nameParts();
 
         // Saved before sending and reused on replay: same key + different body is a 422 at Snippe.
@@ -63,7 +85,7 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
                 'lastname' => $last,
                 'email' => $intent->customer->email ?: ($intent->business->email ?: $config['fallback_email']),
             ],
-            'webhook_url' => config('nguzopay.payments.webhook_base_url').'/api/v1/webhooks/snippe',
+            'webhook_url' => $this->callbackUrl('snippe'),
             // A lookup hint only: the reference Snippe returns is what binds a callback.
             'metadata' => [
                 'attempt_id' => $attempt->id,
@@ -172,7 +194,7 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
      */
     public function verifiedBody(Request $request): array
     {
-        $secret = (string) config('nguzopay.payments.snippe.webhook_secret');
+        $secret = (string) $this->cfg('webhook_secret');
         if ($secret === '') {
             throw new InvalidNotification('Snippe webhook secret is not configured.');
         }
@@ -227,7 +249,7 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
                 throw new InvalidNotification('Snippe webhook timestamp is invalid or too old.');
             }
             $expected = hash_hmac('sha256', "{$timestamp}.{$raw}", $secret, true);
-        } elseif (config('nguzopay.payments.snippe.accept_legacy_signature')) {
+        } elseif ($this->cfg('accept_legacy_signature')) {
             $expected = hash_hmac('sha256', $raw, $secret, true);
         } else {
             throw new InvalidNotification('Snippe webhook timestamp is missing.');
@@ -295,7 +317,7 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
 
     private function http(): PendingRequest
     {
-        $config = config('nguzopay.payments.snippe');
+        $config = $this->cfg();
 
         return Http::baseUrl($config['base_url'])
             ->withToken((string) $config['api_key'])

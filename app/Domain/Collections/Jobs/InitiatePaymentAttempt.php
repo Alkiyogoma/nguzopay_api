@@ -35,7 +35,7 @@ class InitiatePaymentAttempt implements ShouldQueue
             return;
         }
 
-        $result = $providers->get($attempt->provider)->initiate($attempt, $attempt->intent);
+        $result = $providers->forAttempt($attempt)->initiate($attempt, $attempt->intent);
 
         $outcomes->apply($attempt, $result);
     }

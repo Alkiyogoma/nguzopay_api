@@ -3,6 +3,8 @@
 namespace App\Domain\Payouts\Services;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Connections\ProviderAccounts;
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\Settlement;
 use App\Domain\Identity\Models\User;
@@ -33,6 +35,7 @@ class PayoutService
         private readonly AuditLogger $audit,
         private readonly AzampayDisbursement $disbursement,
         private readonly SnippeDisbursement $snippe,
+        private readonly ProviderAccounts $accounts,
     ) {}
 
     /** @return array<string, DisbursementRail> */
@@ -41,22 +44,26 @@ class PayoutService
         return ['azampay' => $this->disbursement, 'snippe' => $this->snippe];
     }
 
-    public function rail(string $code): DisbursementRail
+    /** The rail acting for an account: NguzoPay's (null) or a business's own (D-043). */
+    public function rail(string $code, ?ProviderConnection $connection = null): DisbursementRail
     {
-        return $this->rails()[$code] ?? throw ValidationException::withMessages(['rail' => "Unknown payout rail \"{$code}\"."]);
+        $rail = $this->rails()[$code] ?? throw ValidationException::withMessages(['rail' => "Unknown payout rail \"{$code}\"."]);
+
+        return $rail->forConnection($connection);
     }
 
     /** @return array{owed: int, reserved: int, available: int, fee: int, min: int} */
     public function balance(Business $business): array
     {
         $owed = max(0, $this->ledger->balance($this->ledger->merchantPayable($business)));
-        $reserved = (int) Payout::open()->where('business_id', $business->id)->sum(DB::raw('amount + fee'));
+        // Payouts from the business's own provider account never touch what NguzoPay owes it.
+        $reserved = (int) Payout::open()->where('business_id', $business->id)->whereNull('provider_connection_id')->sum(DB::raw('amount + fee'));
 
         return [
             'owed' => $owed,
             'reserved' => $reserved,
             'available' => max(0, $owed - $reserved),
-            'fee' => $this->fee(),
+            'fee' => $this->fee($business), // the lowest it can be; the destination decides (feeFor)
             'min' => (int) config('nguzopay.payouts.min_amount'),
         ];
     }
@@ -76,6 +83,7 @@ class PayoutService
             // Serialise withdrawals per business so two requests can't both spend the same balance.
             Business::whereKey($business->id)->lockForUpdate()->first();
             $balance = $this->balance($business);
+            $balance['fee'] = $this->feeFor($business, $destination);
             $amount = (int) $data['amount'];
 
             if ($amount < $balance['min']) {
@@ -101,6 +109,50 @@ class PayoutService
 
             return $payout;
         });
+    }
+
+    /**
+     * Send money from the business's own provider account (D-043): salaries, refunds, suppliers.
+     * NguzoPay never holds this money; the provider checks the business's balance. Sent at once
+     * (the requester confirmed with the password); the outcome settles from the provider's status.
+     * NguzoPay's payout fee for it is billed on the monthly statement.
+     */
+    public function sendDirect(Business $business, array $data, User $actor, ProviderAccounts $accounts): Payout
+    {
+        if (! empty($data['idempotency_key']) && ($existing = $business->payouts()->where('idempotency_key', $data['idempotency_key'])->first())) {
+            return $existing;
+        }
+
+        $code = (string) $data['provider'];
+        $connection = $accounts->active($business, $code);
+        if (! $connection?->isOwn() || ! $connection->payouts_enabled) {
+            throw ValidationException::withMessages(['provider' => 'Turn on payouts for your own account with this provider first.']);
+        }
+
+        $destination = $this->destination($data);
+        $payout = $business->payouts()->create($destination + [
+            'kind' => 'direct',
+            'reference' => $this->reference(),
+            'amount' => (int) $data['amount'],
+            'fee' => (int) config('nguzopay.payouts.own_fee_fixed'),
+            'narration' => isset($data['narration']) ? mb_substr(trim($data['narration']), 0, 140) : null,
+            'status' => 'requested',
+            'provider_connection_id' => $connection->id,
+            'idempotency_key' => $data['idempotency_key'] ?? null,
+            'requested_by' => $actor->id,
+        ]);
+        $this->audit->record('payout.requested', $payout, [
+            'reference' => $payout->reference, 'amount' => $payout->amount, 'kind' => 'direct', 'provider' => $code, 'account' => $payout->maskedAccount(),
+        ], actor: $actor, business: $business);
+
+        $rail = $this->rail($code, $connection);
+        if ($reason = $rail->cannotSend($payout->setRelation('business', $business))) {
+            $payout->forceFill(['status' => 'failed', 'failure_reason' => mb_substr($reason, 0, 255)])->save();
+
+            throw ValidationException::withMessages(['provider' => $reason]);
+        }
+
+        return $this->sendViaRail($payout, $code, $actor);
     }
 
     /**
@@ -209,6 +261,19 @@ class PayoutService
                 'rail_fee' => $railFee,
             ], fn ($v) => $v !== null));
 
+            // Sent from the business's own provider account: none of it was NguzoPay's money.
+            // Its NguzoPay fee is billed on the monthly statement (D-043).
+            if ($payout->provider_connection_id) {
+                if ($payout->fee > 0) {
+                    $this->ledger->post('payout.own_fee', $payout, [
+                        [$this->ledger->account("fee_receivable:{$payout->business_id}", AccountType::Asset, $payout->business_id), $payout->fee, 0],
+                        [$this->ledger->feeRevenue(), 0, $payout->fee],
+                    ], "Fee on own-account payout {$payout->reference}");
+                }
+
+                return $payout;
+            }
+
             $fromSnippe = $payout->rail === 'snippe';
             $cost = $fromSnippe ? (int) $payout->rail_fee : 0;
 
@@ -278,7 +343,7 @@ class PayoutService
      */
     public function sendViaRail(Payout $payout, string $code, User $admin): Payout
     {
-        $rail = $this->rail($code);
+        $rail = $this->rail($code, $payout->provider_connection_id ? $payout->connection : null);
         if ($reason = $rail->cannotSend($payout->loadMissing('business'))) {
             throw ValidationException::withMessages(['payout' => $reason]);
         }
@@ -289,6 +354,13 @@ class PayoutService
         return DB::transaction(function () use ($payout, $result, $admin, $rail) {
             $payout = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
 
+            if (! $result->wentOut() && $payout->kind === 'direct') {
+                // Sent by the business itself from its own account: a refusal ends it (nothing to pay by hand).
+                $payout->forceFill(['status' => 'failed', 'failure_reason' => mb_substr($result->message, 0, 255), 'rail_state' => null, 'rail_message' => mb_substr($result->message, 0, 255)])->save();
+                $this->audit->record('payout.rail_refused', $payout, ['reference' => $payout->reference, 'rail' => $rail->code(), 'message' => $result->message], actor: $admin, business: $payout->business);
+
+                return $payout;
+            }
             if (! $result->wentOut()) {
                 $payout->forceFill(['status' => 'requested', 'rail' => null, 'rail_state' => null, 'rail_sent_at' => null, 'rail_message' => mb_substr($result->message, 0, 255), 'processed_by' => null, 'processed_at' => null])->save();
                 $this->audit->record('payout.rail_refused', $payout, ['reference' => $payout->reference, 'rail' => $rail->code(), 'message' => $result->message], actor: $admin, business: $payout->business);
@@ -328,7 +400,7 @@ class PayoutService
             $payout->forceFill(['provider_reference' => mb_substr($pgReference, 0, 128)])->save();
         }
 
-        $rail = $this->rail($payout->rail);
+        $rail = $this->rail($payout->rail, $payout->provider_connection_id ? $payout->connection : null);
         $status = $rail->status($payout->loadMissing('business'));
 
         // An unclear send that the rail has now confirmed receiving.
@@ -376,7 +448,7 @@ class PayoutService
             return;
         }
 
-        $status = $this->rail('snippe')->status($payout->loadMissing('business'));
+        $status = $this->rail('snippe', $payout->provider_connection_id ? $payout->connection : null)->status($payout->loadMissing('business'));
         if ($status['outcome'] !== 'reversed') {
             return;
         }
@@ -417,9 +489,40 @@ class PayoutService
         return ['channel' => 'bank', 'operator' => null, 'bank_name' => TanzanianBanks::ALL[$bank], 'recipient_account' => $account, 'recipient_name' => trim($data['recipient_name'])];
     }
 
-    private function fee(): int
+    /**
+     * NguzoPay's fee on a withdrawal from its balance (D-044): the cheapest of the business's
+     * NguzoPay-account providers that can pay this destination (Azampay: Airtel, Mixx and AzamPesa
+     * wallets; Snippe: those, HaloPesa and banks; Selcom: any). If none can, the cheapest of them.
+     * A business on none of them pays PAYOUT_FEE_FIXED.
+     */
+    public function feeFor(Business $business, ?array $destination = null): int
     {
-        return (int) config('nguzopay.payouts.fee_fixed');
+        $fees = (array) config('nguzopay.payouts.provider_fees');
+        $used = array_values(array_filter(array_keys($fees), fn (string $code) => ($c = $this->accounts->active($business, $code)) && ! $c->isOwn()));
+        if ($used === []) {
+            return (int) config('nguzopay.payouts.fee_fixed');
+        }
+
+        $canPay = $destination === null ? $used : array_values(array_filter($used, fn (string $code) => $this->canPay($code, $destination)));
+
+        return (int) min(array_map(fn (string $code) => (int) $fees[$code], $canPay ?: $used));
+    }
+
+    private function canPay(string $code, array $d): bool
+    {
+        $operator = $d['operator'] ?? null;
+        $wallet = $operator instanceof MobileOperator ? $operator->value : $operator;
+
+        return match ($code) {
+            'azampay' => $d['channel'] === 'mobile_money' && isset(AzampayDisbursement::BANKS[$wallet]),
+            'snippe' => $d['channel'] === 'bank' || isset(SnippeDisbursement::NETWORKS[$wallet]),
+            default => true,
+        };
+    }
+
+    private function fee(Business $business): int
+    {
+        return $this->feeFor($business);
     }
 
     private function reference(): string

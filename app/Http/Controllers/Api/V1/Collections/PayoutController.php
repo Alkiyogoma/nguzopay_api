@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Collections;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Reports\PayoutsReport;
 use App\Domain\Identity\Services\StepUp;
@@ -28,6 +29,31 @@ class PayoutController extends Controller
 
         return PayoutResource::collection((clone $query)->paginate(min(100, (int) $request->query('per_page', 25))))
             ->additional(['summary' => $report->summary($query, $business), 'balance' => $this->payouts->balance($business)]);
+    }
+
+    /** Send money from the business's own provider account (D-043). */
+    public function direct(Request $request, Business $business, StepUp $stepUp, ProviderAccounts $accounts): JsonResponse
+    {
+        $this->authorize('requestPayouts', $business);
+
+        $data = $request->validate([
+            'provider' => ['required', Rule::in(['snippe', 'azampay'])],
+            'amount' => ['required', 'integer', 'min:1', 'max:10000000000'],
+            'channel' => ['required', Rule::in(['mobile_money', 'bank'])],
+            'operator' => ['nullable', Rule::enum(MobileOperator::class)],
+            'bank_name' => ['required_if:channel,bank', 'nullable', 'string', 'max:100'],
+            'recipient_name' => ['required', 'string', 'max:150'],
+            'recipient_account' => ['required', 'string', 'max:40'],
+            'narration' => ['nullable', 'string', 'max:140'],
+            'idempotency_key' => ['nullable', 'string', 'max:64'],
+        ]);
+        $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        $stepUp->confirm($request, $request->user(), 'payouts.direct');
+
+        $repeat = ! empty($data['idempotency_key']) && $business->payouts()->where('idempotency_key', $data['idempotency_key'])->exists();
+        $payout = $this->payouts->sendDirect($business, $data, $request->user(), $accounts);
+
+        return (new PayoutResource($payout->load('requestedBy')))->response()->setStatusCode($repeat ? 200 : 201);
     }
 
     public function balance(Business $business): JsonResponse

@@ -3,6 +3,7 @@
 namespace App\Domain\Payouts\Rails;
 
 use App\Domain\Collections\Enums\MobileOperator;
+use App\Domain\Collections\Providers\UsesProviderAccount;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Support\TanzanianBanks;
 use Illuminate\Http\Client\ConnectionException;
@@ -19,6 +20,8 @@ use Illuminate\Support\Facades\Http;
  */
 class SnippeDisbursement implements DisbursementRail
 {
+    use UsesProviderAccount;
+
     /** Snippe's payout networks. M-Pesa is not one of them (collections only). */
     public const NETWORKS = [
         MobileOperator::Airtel->value => 'Airtel',
@@ -149,7 +152,7 @@ class SnippeDisbursement implements DisbursementRail
         return ['amount' => $payout->amount] + $recipient + [
             'recipient_name' => mb_substr($payout->recipient_name, 0, 100),
             'narration' => mb_substr($payout->narration ?: "NguzoPay payout {$payout->reference}", 0, 100),
-            'webhook_url' => config('nguzopay.payments.webhook_base_url').'/api/v1/webhooks/snippe-payouts',
+            'webhook_url' => $this->callbackUrl('snippe-payouts'),
             'metadata' => ['payout_reference' => $payout->reference, 'business' => $payout->business?->code, 'kind' => $payout->kind],
         ];
     }
@@ -203,6 +206,6 @@ class SnippeDisbursement implements DisbursementRail
 
     private function config(string $key): mixed
     {
-        return config("nguzopay.payments.snippe.{$key}");
+        return $this->cfg($key);
     }
 }

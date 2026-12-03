@@ -43,7 +43,9 @@ class PayoutResource extends JsonResource
             // Why Azampay can't send it (null when it can). Admin only.
             'azampay_blocked' => $full ? app(AzampayDisbursement::class)->cannotSend($this->resource) : null,
             // Every payout rail and why it can't send this payout (null when it can). Admin only.
-            'rails' => $full ? array_values(array_map(fn ($rail) => [
+            // Sent from the business's own provider account (D-043).
+            'own_account' => $this->provider_connection_id !== null,
+            'rails' => $full && ! $this->provider_connection_id ? array_values(array_map(fn ($rail) => [
                 'code' => $rail->code(),
                 'label' => $rail->label(),
                 'blocked' => $rail->cannotSend($this->resource),

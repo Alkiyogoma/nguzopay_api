@@ -15,6 +15,13 @@ use Illuminate\Support\Str;
  */
 class MockProvider implements CollectionProvider
 {
+    use UsesProviderAccount;
+
+    public function checkCredentials(): ?string
+    {
+        return null;
+    }
+
     public function code(): string
     {
         return 'mock';

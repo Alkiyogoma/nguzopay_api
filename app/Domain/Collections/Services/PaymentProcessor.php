@@ -44,7 +44,7 @@ class PaymentProcessor
             return;
         }
 
-        $attempt = $this->findAttempt($event->provider, $n);
+        $attempt = $this->findAttempt($event, $n);
         if (! $attempt) {
             // Money with no request behind it goes to the suspense queue (P2); for now it is kept here.
             $this->finish($event, 'unmatched', 'No payment request matches this notification.');
@@ -96,6 +96,7 @@ class PaymentProcessor
             'payment_intent_id' => $intent->id,
             'payment_attempt_id' => $attempt->id,
             'provider' => $attempt->provider,
+            'own_account' => $attempt->provider_connection_id !== null,
             'provider_reference' => $n->providerReference ?? $attempt->provider_reference ?? $attempt->id,
             'channel' => $intent->channel,
             'operator' => $n->operator ?? $intent->operator,
@@ -116,10 +117,17 @@ class PaymentProcessor
         $this->finish($event, 'processed');
     }
 
-    private function findAttempt(string $provider, ProviderNotification $n): ?PaymentAttempt
+    /**
+     * The attempt this event is about, sent with the same account the event came from:
+     * a business's own keys can never confirm a payment sent with another account (D-043).
+     */
+    private function findAttempt(InboundEvent $event, ProviderNotification $n): ?PaymentAttempt
     {
+        $scope = fn () => PaymentAttempt::where('provider', $event->provider)
+            ->where('provider_connection_id', $event->provider_connection_id);
+
         if ($n->attemptId) {
-            $attempt = PaymentAttempt::where('provider', $provider)->find($n->attemptId);
+            $attempt = $scope()->find($n->attemptId);
 
             // Our attempt id in the callback is only a hint: once the provider has given the
             // attempt its own reference, a callback carrying a different reference is not ours.
@@ -133,7 +141,7 @@ class PaymentProcessor
         }
 
         return $n->providerReference
-            ? PaymentAttempt::where('provider', $provider)->where('provider_reference', $n->providerReference)->first()
+            ? $scope()->where('provider_reference', $n->providerReference)->first()
             : null;
     }
 

@@ -5,6 +5,8 @@ namespace App\Domain\Collections\Services;
 use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Connections\ProviderAccounts;
+use App\Domain\Collections\Connections\ProviderCatalog;
 use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Jobs\InitiatePaymentAttempt;
@@ -23,6 +25,7 @@ class PaymentIntentService
 {
     public function __construct(
         private readonly ProviderRegistry $providers,
+        private readonly ProviderAccounts $accounts,
         private readonly AuditLogger $audit,
         private readonly AttemptOutcome $outcomes,
     ) {}
@@ -49,11 +52,15 @@ class PaymentIntentService
         $amount = (int) $data['amount'];
         [$invoice, $customer] = $this->target($business, $data, $amount);
 
-        $provider = $data['provider'] ?? $this->providers->default();
-        if (! $this->providers->isEnabled($provider)) {
-            throw ValidationException::withMessages(['provider' => 'That payment provider is not available.']);
+        // The business's own choice of providers and accounts (D-043).
+        $provider = $data['provider'] ?? $this->accounts->defaultFor($business);
+        $connection = $provider ? $this->accounts->active($business, $provider) : null;
+        if (! $connection || ! $this->providers->knows($provider)) {
+            throw ValidationException::withMessages(['provider' => $provider
+                ? 'That payment provider is not switched on for this business.'
+                : 'Switch on a mobile-money provider first (Settings → Payment providers).']);
         }
-        $adapter = $this->providers->get($provider);
+        $adapter = $this->providers->for($provider, $connection);
 
         ['min' => $min, 'max' => $max] = $adapter->limits();
         if ($amount < $min || $amount > $max) {
@@ -65,7 +72,8 @@ class PaymentIntentService
             throw ValidationException::withMessages(['operator' => "Choose the payer's mobile network."]);
         }
 
-        $intent = DB::transaction(function () use ($business, $data, $amount, $invoice, $customer, $operator, $provider, $actor) {
+        $connectionId = $connection->isOwn() ? $connection->id : null;
+        $intent = DB::transaction(function () use ($business, $data, $amount, $invoice, $customer, $operator, $provider, $actor, $connectionId) {
             $intent = new PaymentIntent([
                 'amount' => $amount,
                 'operator' => $operator,
@@ -82,10 +90,10 @@ class PaymentIntentService
                 'created_by' => $actor?->id,
             ])->save();
 
-            $attempt = $intent->attempts()->create(['provider' => $provider]);
+            $attempt = $intent->attempts()->create(['provider' => $provider, 'provider_connection_id' => $connectionId]);
 
             $this->audit->record('payment_intent.created', $intent, [
-                'amount' => $amount, 'provider' => $provider, 'invoice' => $invoice?->number,
+                'amount' => $amount, 'provider' => $provider, 'account' => $connectionId ? 'own' : 'nguzopay', 'invoice' => $invoice?->number,
             ], actor: $actor, business: $business);
 
             InitiatePaymentAttempt::dispatch($attempt->id)->afterCommit();
@@ -117,7 +125,7 @@ class PaymentIntentService
             throw ValidationException::withMessages(['business' => 'Collections open once NguzoPay has verified this business.']);
         }
 
-        $provider = $this->bankProvider();
+        $provider = $this->bankProvider($business);
         if (! $provider) {
             throw ValidationException::withMessages(['bank' => 'Paying from a bank account is not available yet.']);
         }
@@ -149,7 +157,7 @@ class PaymentIntentService
                 'payer_account' => $checkout->maskedAccount(),
             ])->save();
 
-            $attempt = $intent->attempts()->create(['provider' => $provider->code()]);
+            $attempt = $intent->attempts()->create(['provider' => $provider->code(), 'provider_connection_id' => $provider->connection()?->id]);
 
             $this->audit->record('payment_intent.created', $intent, [
                 'amount' => $amount, 'provider' => $provider->code(), 'channel' => 'bank', 'bank' => $checkout->bankName(),
@@ -165,11 +173,24 @@ class PaymentIntentService
         return $intent->refresh();
     }
 
-    /** The enabled provider that offers bank checkout, if any. */
-    public function bankProvider(): (BankCheckoutProvider&CollectionProvider)|null
+    /** The provider that offers bank checkout for this business (its own account or NguzoPay's), if any. */
+    public function bankProvider(?Business $business = null): (BankCheckoutProvider&CollectionProvider)|null
     {
-        foreach ($this->providers->enabled() as $code) {
-            $provider = $this->providers->get($code);
+        foreach (ProviderCatalog::MOBILE as $code) {
+            if (! $this->providers->knows($code)) {
+                continue;
+            }
+            if ($business) {
+                $connection = $this->accounts->active($business, $code);
+                if (! $connection) {
+                    continue;
+                }
+                $provider = $this->providers->for($code, $connection);
+            } elseif ($this->providers->isEnabled($code)) {
+                $provider = $this->providers->get($code);
+            } else {
+                continue;
+            }
             if ($provider instanceof BankCheckoutProvider && $provider->bankCheckoutEnabled()) {
                 return $provider;
             }
@@ -188,19 +209,22 @@ class PaymentIntentService
             throw ValidationException::withMessages(['status' => 'A bank payment needs a new one-time code. Start a new bank payment instead.']);
         }
 
-        $provider ??= $intent->attempts()->reorder('id', 'desc')->value('provider') ?? $this->providers->default();
-        if (! $this->providers->isEnabled($provider)) {
-            throw ValidationException::withMessages(['provider' => 'That payment provider is not available.']);
+        $intent->loadMissing('business');
+        $provider ??= $intent->attempts()->reorder('id', 'desc')->value('provider') ?? $this->accounts->defaultFor($intent->business);
+        $connection = $provider ? $this->accounts->active($intent->business, $provider) : null;
+        if (! $connection || ! $this->providers->knows($provider)) {
+            throw ValidationException::withMessages(['provider' => 'That payment provider is not switched on for this business.']);
         }
+        $connectionId = $connection->isOwn() ? $connection->id : null;
 
-        DB::transaction(function () use ($intent, $provider, $actor) {
+        DB::transaction(function () use ($intent, $provider, $actor, $connectionId) {
             $intent->forceFill([
                 'status' => IntentStatus::Pending,
                 'failure_reason' => null,
                 'expires_at' => now()->addMinutes((int) config('nguzopay.payments.intent_ttl_minutes')),
             ])->save();
 
-            $attempt = $intent->attempts()->create(['provider' => $provider]);
+            $attempt = $intent->attempts()->create(['provider' => $provider, 'provider_connection_id' => $connectionId]);
             $this->audit->record('payment_intent.retried', $intent, ['provider' => $provider], actor: $actor);
 
             InitiatePaymentAttempt::dispatch($attempt->id)->afterCommit();
@@ -256,7 +280,7 @@ class PaymentIntentService
             throw ValidationException::withMessages(['status' => 'There is no waiting payment request to resend.']);
         }
 
-        $provider = $this->providers->get($attempt->provider);
+        $provider = $this->providers->forAttempt($attempt);
         if (! $provider instanceof RecoverableProvider) {
             throw ValidationException::withMessages(['status' => 'This provider cannot resend the prompt. Cancel and request again.']);
         }
@@ -270,11 +294,11 @@ class PaymentIntentService
     private function providerStillOpen(PaymentIntent $intent): bool
     {
         $attempt = $intent->attempts()->reorder('id', 'desc')->first();
-        if (! $attempt || ! $this->providers->isEnabled($attempt->provider)) {
+        if (! $attempt || ! $this->providers->canServe($attempt)) {
             return false;
         }
 
-        $provider = $this->providers->get($attempt->provider);
+        $provider = $this->providers->forAttempt($attempt);
 
         return $provider instanceof RecoverableProvider
             && $attempt->created_at->gt(now()->subMinutes($provider->maxPendingMinutes()));

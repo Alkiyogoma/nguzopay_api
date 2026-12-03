@@ -13,6 +13,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class RateCard extends Model
 {
+    public const PLATFORM = 'platform';
+
+    /** Payments to the business's own provider account (D-043). */
+    public const OWN = 'own';
+
+    public const ACCOUNTS = [self::PLATFORM => "NguzoPay's account", self::OWN => 'Own account'];
+
     use HasUlids;
 
     public const CHANNELS = ['mobile_money' => 'Mobile money', 'bank' => 'Bank'];

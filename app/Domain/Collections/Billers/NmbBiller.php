@@ -47,7 +47,7 @@ class NmbBiller
             return $this->failure('Failed to Process Enquiry Request');
         }
 
-        [$control, $reason] = $this->lookup->resolve($reference);
+        [$control, $reason] = $this->lookup->resolve($reference, 'nmb');
         if (! $control) {
             return $this->failure($reason === 'expired' ? 'Bill has expired' : 'Failed to Process Enquiry Request');
         }

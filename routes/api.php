@@ -93,12 +93,16 @@ Route::prefix('v1')->name('v1.')->group(function () {
     // Provider callbacks (signature-verified, no user session).
     Route::post('webhooks/{provider}', WebhookController::class)
         ->whereIn('provider', ['mock', 'snippe', 'azampay', 'selcom'])->middleware('throttle:webhooks')->name('webhooks');
+    // A business's own provider account (D-043): the token picks the account and its webhook secret.
+    Route::post('webhooks/{provider}/{token}', WebhookController::class)
+        ->whereIn('provider', ['snippe', 'azampay', 'selcom'])->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.own');
 
     // Azampay disbursement callback (unsigned; payouts settle from Azampay's status endpoint, D-033).
     Route::post('webhooks/azampay-disburse', DisbursementCallbackController::class)->middleware('throttle:webhooks')->name('webhooks.azampay-disburse');
 
     // Snippe payout events (signed like collections; the payout settles from Snippe's status endpoint, D-042).
     Route::post('webhooks/snippe-payouts', SnippePayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.snippe-payouts');
+    Route::post('webhooks/snippe-payouts/{token}', SnippePayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.snippe-payouts.own');
 
     // Bank billers (CRDB standard bills). One URL serves verification and payment;
     // /verify and /payment are aliases for banks that want two URLs.
@@ -211,7 +215,14 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('payouts/settlement-account', [Collections\PayoutController::class, 'settlementAccount'])->name('payouts.settlement-account');
             Route::put('payouts/settlement-account', [Collections\PayoutController::class, 'updateSettlementAccount'])->middleware('two-factor')->name('payouts.settlement-account.update');
             Route::get('payouts/{payout}', [Collections\PayoutController::class, 'show'])->name('payouts.show');
+            // Payment providers (D-043): which ones, and with NguzoPay's or the business's own account.
+            Route::get('providers', [Collections\ProviderController::class, 'index'])->name('providers.index');
+            Route::put('providers/{provider}', [Collections\ProviderController::class, 'update'])->middleware('throttle:20,1')->name('providers.update');
+            Route::post('providers/{provider}/test', [Collections\ProviderController::class, 'test'])->middleware('throttle:10,1')->name('providers.test');
+            Route::get('fee-statements', [Collections\ProviderController::class, 'statements'])->name('fee-statements.index');
+
             Route::middleware('two-factor')->group(function () {
+                Route::post('payouts/direct', [Collections\PayoutController::class, 'direct'])->middleware('throttle:20,1')->name('payouts.direct');
                 Route::post('payouts', [Collections\PayoutController::class, 'store'])->middleware('throttle:10,1')->name('payouts.store');
                 Route::post('payouts/{payout}/cancel', [Collections\PayoutController::class, 'cancel'])->name('payouts.cancel');
             });
@@ -305,6 +316,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                     Route::get('/', 'show')->name('show');
                     Route::get('documents/{document}', 'downloadDocument')->name('documents.download');
                     Route::get('performance', [Admin\BusinessManagementController::class, 'performance'])->name('performance');
+                    Route::get('providers', [Admin\ProviderAdminController::class, 'business'])->name('providers');
 
                     // Decisions need two-step verification (plan §7).
                     Route::middleware('two-factor')->group(function () {
@@ -315,8 +327,13 @@ Route::prefix('v1')->name('v1.')->group(function () {
                         Route::patch('documents/{document}', 'reviewDocument')->name('documents.review');
                         Route::patch('sender-ids/{senderId}', 'senderIdStatus')->name('sender-ids.status');
                         Route::put('pricing', [Admin\BusinessManagementController::class, 'updatePricing'])->name('pricing');
+                        Route::post('providers/{provider}/block', [Admin\ProviderAdminController::class, 'block'])->name('providers.block');
                     });
                 });
+
+            // Fees on own provider accounts, billed monthly (D-043).
+            Route::get('fee-statements', [Admin\ProviderAdminController::class, 'statements'])->name('fee-statements.index');
+            Route::post('fee-statements/{feeStatement}/settle', [Admin\ProviderAdminController::class, 'settle'])->middleware('two-factor')->name('fee-statements.settle');
 
             Route::get('users', [Admin\UserController::class, 'index'])->name('users.index');
             Route::get('users/{user}', [Admin\UserController::class, 'show'])->name('users.show');

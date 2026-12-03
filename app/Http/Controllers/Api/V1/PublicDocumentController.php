@@ -6,6 +6,7 @@ use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Billers\AzampayBillPayAuth;
+use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
 use App\Domain\Collections\Services\PaymentIntentService;
@@ -47,7 +48,9 @@ class PublicDocumentController extends Controller
                 'due_date' => $invoice->due_date?->toDateString(),
                 'created_at' => $invoice->created_at?->toIso8601String(),
                 'void_reason' => $invoice->status === InvoiceStatus::Void ? $invoice->void_reason : null,
-                'control_number' => $invoice->controlNumber?->number,
+                // Banks where the payer can use the control number (the business's choice, D-043).
+                'banks' => $banks = $invoice->business ? $this->banksFor($invoice) : [],
+                'control_number' => $banks !== [] || ! $this->banksSwitchedOff($invoice) ? $invoice->controlNumber?->number : null,
                 'bank_checkout' => $open && $this->bankCheckoutOpen($invoice, app(PaymentIntentService::class)),
                 // Payers can use the control number on Azampay channels (AzamPesa, agents) once Bill Pay is live (D-031).
                 'azampay_bill_pay' => $open && AzampayBillPayAuth::fromConfig()->configured(),
@@ -119,11 +122,25 @@ class PublicDocumentController extends Controller
         ];
     }
 
+    /** @return list<string> banks where this business takes its control numbers */
+    private function banksFor(Invoice $invoice): array
+    {
+        return array_values(array_filter(['crdb', 'nmb'], fn ($b) => app(ProviderAccounts::class)->uses($invoice->business, $b)));
+    }
+
+    /** The business itself switched every bank off: its control number is not payable anywhere. */
+    private function banksSwitchedOff(Invoice $invoice): bool
+    {
+        $saved = $invoice->business ? app(ProviderAccounts::class)->saved($invoice->business) : collect();
+
+        return collect(['crdb', 'nmb'])->every(fn ($b) => $saved->has($b) && ! $saved[$b]->enabled);
+    }
+
     private function bankCheckoutOpen(Invoice $invoice, PaymentIntentService $intents): bool
     {
         return in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::PartiallyPaid], true)
             && $invoice->business?->canCollect()
-            && $intents->bankProvider() !== null;
+            && $intents->bankProvider($invoice->business) !== null;
     }
 
     public function receipt(string $token): JsonResponse

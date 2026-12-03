@@ -70,6 +70,8 @@ class MerchantApiController extends Controller
             'customer_id' => ['nullable', 'string'],
             'amount' => ['required', 'integer', 'min:1'],
             'operator' => ['nullable', Rule::enum(MobileOperator::class)],
+            // One of the business's switched-on providers (D-043); default: its default provider.
+            'provider' => ['nullable', Rule::in(['snippe', 'selcom', 'azampay', 'mock'])],
             'description' => ['nullable', 'string', 'max:255'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
             'metadata' => ['nullable', 'array'],

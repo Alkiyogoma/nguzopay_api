@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Models\InboundEvent;
 use App\Domain\Collections\Providers\InvalidNotification;
-use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Collections\Providers\SnippeProvider;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
@@ -25,13 +25,21 @@ class SnippePayoutWebhookController extends Controller
 {
     public const PROVIDER = 'snippe_payout';
 
-    public function __invoke(Request $request, SnippeProvider $snippe, PayoutService $payouts): JsonResponse
+    public function __invoke(Request $request, SnippeProvider $snippe, PayoutService $payouts, ?string $token = null): JsonResponse
     {
+        // A business's own Snippe account signs with its own secret (D-043).
+        $connection = $token !== null
+            ? ProviderConnection::where('provider', 'snippe')->where('mode', ProviderConnection::OWN)->where('webhook_token', $token)->first()
+            : null;
+        abort_if($token !== null && ! $connection, 404);
+        $connectionId = $connection?->id;
+
         try {
-            $body = $snippe->verifiedBody($request);
+            $body = $snippe->forConnection($connection)->verifiedBody($request);
         } catch (InvalidNotification $e) {
             DB::transaction(fn () => InboundEvent::create([
                 'provider' => self::PROVIDER,
+                'provider_connection_id' => $connectionId,
                 'event_type' => 'rejected',
                 'signature_ok' => false,
                 'status' => 'rejected',
@@ -52,6 +60,7 @@ class SnippePayoutWebhookController extends Controller
         try {
             $event = DB::transaction(fn () => InboundEvent::create([
                 'provider' => self::PROVIDER,
+                'provider_connection_id' => $connectionId,
                 'event_key' => mb_substr((string) ($body['id'] ?? ($snippeRef.':'.$type)), 0, 190),
                 'event_type' => mb_substr($type ?: 'payout.unknown', 0, 60),
                 'signature_ok' => true,
@@ -63,8 +72,9 @@ class SnippePayoutWebhookController extends Controller
         }
 
         // Snippe's reference binds the event; our reference in metadata is only a hint for unclear sends.
-        $payout = $snippeRef !== '' ? Payout::where('rail', 'snippe')->where('provider_reference', $snippeRef)->first() : null;
-        $payout ??= $ours !== '' ? Payout::where('rail', 'snippe')->where('reference', $ours)->whereNull('provider_reference')->first() : null;
+        $scope = fn () => Payout::where('rail', 'snippe')->where('provider_connection_id', $connectionId);
+        $payout = $snippeRef !== '' ? $scope()->where('provider_reference', $snippeRef)->first() : null;
+        $payout ??= $ours !== '' ? $scope()->where('reference', $ours)->whereNull('provider_reference')->first() : null;
 
         if (! $payout) {
             $event->forceFill(['status' => 'unmatched', 'error' => 'No Snippe payout has this reference.', 'processed_at' => now()])->save();
@@ -90,10 +100,10 @@ class SnippePayoutWebhookController extends Controller
     }
 
     /** True when a request to /webhooks/snippe is really a payout event. */
-    public static function isPayoutEvent(Request $request, ProviderRegistry $providers): bool
+    public static function isPayoutEvent(Request $request): bool
     {
         $type = (string) ($request->json('type') ?? $request->json('event') ?? $request->header('X-Webhook-Event', ''));
 
-        return str_starts_with($type, 'payout.') && $providers->isEnabled('snippe');
+        return str_starts_with($type, 'payout.');
     }
 }

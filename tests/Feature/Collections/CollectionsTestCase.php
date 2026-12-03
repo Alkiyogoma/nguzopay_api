@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Collections;
 
+use App\Domain\Billing\Pricing\RateCard;
 use App\Domain\Business\Enums\StaffRole;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Models\PaymentAttempt;
@@ -24,6 +25,9 @@ abstract class CollectionsTestCase extends TestCase
     {
         parent::setUp();
         config(['nguzopay.payments.providers' => ['mock', 'snippe', 'azampay'], 'nguzopay.payments.default_provider' => 'mock']);
+        // Tests price explicitly: start without the default prices (D-044, covered by DefaultPricingTest).
+        RateCard::query()->delete();
+        config(['nguzopay.payouts.provider_fees' => []]);
         $this->owner = $this->signIn();
         $this->business = $this->businessWith($this->owner, StaffRole::Owner, ['status' => 'active']);
     }

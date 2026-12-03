@@ -2,8 +2,10 @@
 
 namespace App\Domain\Payouts\Rails;
 
+use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Providers\AzampayProvider;
+use App\Domain\Collections\Providers\UsesProviderAccount;
 use App\Domain\Payouts\Models\Payout;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -24,9 +26,22 @@ use Throwable;
  */
 class AzampayDisbursement implements DisbursementRail
 {
+    use UsesProviderAccount {
+        forConnection as private copyForConnection;
+    }
+
     public const BANKS = ['tigo' => 'tigo', 'airtel' => 'airtel', 'azampesa' => 'azampesa'];
 
-    public function __construct(private readonly AzampayProvider $azampay) {}
+    public function __construct(private AzampayProvider $azampay) {}
+
+    /** Acts for the account, and signs in to Azampay with the same account's keys. */
+    public function forConnection(?ProviderConnection $connection): static
+    {
+        $copy = $this->copyForConnection($connection);
+        $copy->azampay = $this->azampay->forConnection($connection);
+
+        return $copy;
+    }
 
     public function code(): string
     {
@@ -244,7 +259,7 @@ class AzampayDisbursement implements DisbursementRail
     private function http(string $token): PendingRequest
     {
         return Http::baseUrl((string) $this->config('base_url'))->withToken($token)->acceptJson()->asJson()
-            ->timeout((int) config('nguzopay.payments.azampay.timeout'));
+            ->timeout((int) $this->cfg('timeout'));
     }
 
     private function scalar(mixed $value): string
@@ -254,6 +269,6 @@ class AzampayDisbursement implements DisbursementRail
 
     private function config(string $key): mixed
     {
-        return config("nguzopay.payments.azampay.disbursement.{$key}");
+        return $this->cfg("disbursement.{$key}");
     }
 }

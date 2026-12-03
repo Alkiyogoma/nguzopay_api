@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Domain\Billing\Enums\InvoiceStatus;
+use App\Domain\Billing\Models\FeeStatement;
+use App\Domain\Billing\Models\Invoice;
+use App\Domain\Billing\Services\FeeStatementService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Business\Policies\BusinessPolicy;
 use App\Domain\Developers\Webhooks\WebhookTriggers;
@@ -16,6 +20,7 @@ use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
@@ -47,6 +52,13 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // A NguzoPay bill paid online closes itself once its invoice is paid (D-045).
+        Invoice::updated(function (Invoice $invoice) {
+            if ($invoice->wasChanged('status') && $invoice->status === InvoiceStatus::Paid && FeeStatement::where('invoice_id', $invoice->id)->exists()) {
+                DB::afterCommit(fn () => app(FeeStatementService::class)->paidByInvoice($invoice->fresh()));
+            }
+        });
+
         // Status changes that notify merchants' webhook endpoints (D-038).
         WebhookTriggers::register();
 
