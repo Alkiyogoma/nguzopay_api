@@ -96,6 +96,30 @@ class BusinessRegistrationTest extends TestCase
             ->assertOk()->assertJsonPath('data.logo_url', fn ($url) => str_contains($url, "logos/{$business->id}/"));
     }
 
+    public function test_profile_updates_persist_sector_authority_and_region_for_kyc(): void
+    {
+        $owner = $this->signIn();
+        $business = $this->businessWith($owner);
+        $url = "/api/v1/businesses/{$business->id}";
+
+        $this->patchJson($url, [
+            'type' => 'church',
+            'registration_authority' => 'moha',
+            'region' => 'Dodoma',
+        ])->assertOk()
+            ->assertJsonPath('data.type', 'church')
+            ->assertJsonPath('data.registration_authority', 'moha')
+            ->assertJsonPath('data.region', 'Dodoma');
+
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.type', 'church')
+            ->assertJsonPath('data.registration_authority', 'moha')
+            ->assertJsonPath('data.region', 'Dodoma');
+
+        $this->getJson("{$url}/kyc")->assertOk()
+            ->assertJsonPath('checklist.missing_fields', []);
+    }
+
     public function test_legal_fields_are_locked_once_active(): void
     {
         $owner = $this->signIn();
