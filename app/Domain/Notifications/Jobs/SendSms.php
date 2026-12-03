@@ -2,6 +2,7 @@
 
 namespace App\Domain\Notifications\Jobs;
 
+use App\Domain\Notifications\Models\SmsMessage;
 use App\Domain\Notifications\Sms\SmsDeliveryFailed;
 use App\Domain\Notifications\Sms\SmsSender;
 use Illuminate\Bus\Queueable;
@@ -30,6 +31,8 @@ class SendSms implements ShouldQueue
         public readonly string $message,
         /** Safe label for logs (never the message: it may hold an OTP). */
         public readonly string $purpose = 'sms',
+        /** sms_messages row to keep up to date (receipts and invoices; never OTPs). */
+        public readonly ?string $messageId = null,
     ) {
         $this->onQueue('sms');
     }
@@ -49,6 +52,7 @@ class SendSms implements ShouldQueue
     {
         try {
             $sms->send($this->senderId, $this->to, $this->message);
+            $this->track('sent');
         } catch (SmsDeliveryFailed $e) {
             if (! $e->retryable) {
                 $this->fail($e);
@@ -61,11 +65,25 @@ class SendSms implements ShouldQueue
 
     public function failed(?Throwable $e): void
     {
+        $this->track('failed', $e?->getMessage());
+
         Log::warning('SMS not delivered', [
             'purpose' => $this->purpose,
             'sender' => $this->senderId,
             'recipients' => count($this->to),
             'error' => $e?->getMessage(),
         ]);
+    }
+
+    private function track(string $status, ?string $error = null): void
+    {
+        if ($this->messageId) {
+            SmsMessage::whereKey($this->messageId)->update([
+                'status' => $status,
+                'error' => $error ? mb_substr($error, 0, 255) : null,
+                'sent_at' => $status === 'sent' ? now() : null,
+                'updated_at' => now(),
+            ]);
+        }
     }
 }

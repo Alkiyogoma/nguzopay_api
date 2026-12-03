@@ -12,6 +12,9 @@ use App\Domain\Ledger\Services\Ledger;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
 use App\Domain\Payouts\Rails\AzampayDisbursement;
+use App\Domain\Payouts\Rails\DisbursementRail;
+use App\Domain\Payouts\Rails\SnippeDisbursement;
+use App\Domain\Payouts\Support\TanzanianBanks;
 use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -29,7 +32,19 @@ class PayoutService
         private readonly Ledger $ledger,
         private readonly AuditLogger $audit,
         private readonly AzampayDisbursement $disbursement,
+        private readonly SnippeDisbursement $snippe,
     ) {}
+
+    /** @return array<string, DisbursementRail> */
+    public function rails(): array
+    {
+        return ['azampay' => $this->disbursement, 'snippe' => $this->snippe];
+    }
+
+    public function rail(string $code): DisbursementRail
+    {
+        return $this->rails()[$code] ?? throw ValidationException::withMessages(['rail' => "Unknown payout rail \"{$code}\"."]);
+    }
 
     /** @return array{owed: int, reserved: int, available: int, fee: int, min: int} */
     public function balance(Business $business): array
@@ -181,15 +196,26 @@ class PayoutService
         return $this->transition($payout, ['requested'], 'processing', $admin, 'payout.processing');
     }
 
-    /** The money left: book it (merchant payable down, payout float down; fee to revenue). A null actor is the payout rail. */
-    public function complete(Payout $payout, string $externalReference, ?User $admin): Payout
+    /**
+     * The money left: book it (merchant payable down, the source of the money down; fee to revenue).
+     * Snippe pays from NguzoPay's Snippe balance (provider_clearing:snippe) and charges its fee there,
+     * booked as a payout cost. Other payouts leave the payout float. A null actor is the payout rail.
+     */
+    public function complete(Payout $payout, string $externalReference, ?User $admin, ?int $railFee = null): Payout
     {
-        return DB::transaction(function () use ($payout, $externalReference, $admin) {
-            $payout = $this->transition($payout, ['requested', 'processing'], 'completed', $admin, 'payout.completed', ['external_reference' => $externalReference]);
+        return DB::transaction(function () use ($payout, $externalReference, $admin, $railFee) {
+            $payout = $this->transition($payout, ['requested', 'processing'], 'completed', $admin, 'payout.completed', array_filter([
+                'external_reference' => $externalReference,
+                'rail_fee' => $railFee,
+            ], fn ($v) => $v !== null));
+
+            $fromSnippe = $payout->rail === 'snippe';
+            $cost = $fromSnippe ? (int) $payout->rail_fee : 0;
 
             $this->ledger->post('payout', $payout, [
                 [$this->ledger->merchantPayable($payout->business_id), $payout->total(), 0],
-                [$this->ledger->account('payout_float', AccountType::Asset), 0, $payout->amount],
+                [$this->ledger->account('payout_costs', AccountType::Expense), $cost, 0],
+                [$fromSnippe ? $this->ledger->providerClearing('snippe') : $this->ledger->account('payout_float', AccountType::Asset), 0, $payout->amount + $cost],
                 [$this->ledger->feeRevenue(), 0, $payout->fee],
             ], "Payout {$payout->reference}");
 
@@ -238,27 +264,34 @@ class PayoutService
         return $payout;
     }
 
-    /**
-     * Finance sends a requested payout through Azampay. The payout is locked into
-     * "processing" before the call, so it can't be sent twice or paid by hand meanwhile.
-     * Refused: back to "requested" with the reason. Otherwise it waits for the outcome,
-     * which is only accepted once Azampay's status endpoint confirms it.
-     */
+    /** Finance sends a requested payout through Azampay (kept for the existing route). */
     public function sendViaAzampay(Payout $payout, User $admin): Payout
     {
-        if ($reason = $this->disbursement->cannotSend($payout)) {
+        return $this->sendViaRail($payout, 'azampay', $admin);
+    }
+
+    /**
+     * Finance sends a requested payout through a rail (Azampay or Snippe). The payout is locked
+     * into "processing" before the call, so it can't be sent twice or paid by hand meanwhile.
+     * Refused: back to "requested" with the reason. Otherwise it waits for the outcome, which
+     * is only accepted once the rail's status endpoint confirms it.
+     */
+    public function sendViaRail(Payout $payout, string $code, User $admin): Payout
+    {
+        $rail = $this->rail($code);
+        if ($reason = $rail->cannotSend($payout->loadMissing('business'))) {
             throw ValidationException::withMessages(['payout' => $reason]);
         }
 
-        $payout = $this->transition($payout, ['requested'], 'processing', $admin, 'payout.rail_sending', ['rail' => 'azampay', 'rail_state' => 'sending', 'rail_sent_at' => now()]);
-        $result = $this->disbursement->disburse($payout->loadMissing('business'));
+        $payout = $this->transition($payout, ['requested'], 'processing', $admin, 'payout.rail_sending', ['rail' => $rail->code(), 'rail_state' => 'sending', 'rail_sent_at' => now()]);
+        $result = $rail->disburse($payout->loadMissing('business'));
 
-        return DB::transaction(function () use ($payout, $result, $admin) {
+        return DB::transaction(function () use ($payout, $result, $admin, $rail) {
             $payout = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
 
             if (! $result->wentOut()) {
                 $payout->forceFill(['status' => 'requested', 'rail' => null, 'rail_state' => null, 'rail_sent_at' => null, 'rail_message' => mb_substr($result->message, 0, 255), 'processed_by' => null, 'processed_at' => null])->save();
-                $this->audit->record('payout.rail_refused', $payout, ['reference' => $payout->reference, 'message' => $result->message], actor: $admin, business: $payout->business);
+                $this->audit->record('payout.rail_refused', $payout, ['reference' => $payout->reference, 'rail' => $rail->code(), 'message' => $result->message], actor: $admin, business: $payout->business);
 
                 return $payout;
             }
@@ -268,47 +301,89 @@ class PayoutService
                 'rail_state' => $result->state,
                 'rail_message' => mb_substr($result->message, 0, 255),
             ])->save();
-            $this->audit->record('payout.rail_sent', $payout, ['reference' => $payout->reference, 'state' => $result->state, 'pg_reference' => $result->reference], actor: $admin, business: $payout->business);
+            $this->audit->record('payout.rail_sent', $payout, ['reference' => $payout->reference, 'rail' => $rail->code(), 'state' => $result->state, 'pg_reference' => $result->reference], actor: $admin, business: $payout->business);
 
             return $payout;
         });
     }
 
     /**
-     * Settle a rail payout from Azampay's status endpoint (never from the callback alone,
-     * which is unsigned). Returns the new status, or null while it is still pending.
+     * Settle a rail payout from the rail's status endpoint (never from a callback alone).
+     * Returns the new status, or null while it is still pending.
      */
     public function confirmFromRail(Payout $payout, ?string $pgReference = null): ?string
     {
-        if ($payout->rail !== 'azampay' || $payout->status !== 'processing') {
+        if (! $payout->rail || ! isset($this->rails()[$payout->rail])) {
+            return null;
+        }
+        if ($payout->status === 'completed') {
+            $this->checkReversal($payout);
+
+            return null;
+        }
+        if ($payout->status !== 'processing') {
             return null;
         }
         if ($pgReference && ! $payout->provider_reference) {
             $payout->forceFill(['provider_reference' => mb_substr($pgReference, 0, 128)])->save();
         }
 
-        $status = $this->disbursement->status($payout);
-        if (! in_array($status['outcome'], ['success', 'failure'], true)) {
+        $rail = $this->rail($payout->rail);
+        $status = $rail->status($payout->loadMissing('business'));
+
+        // An unclear send that the rail has now confirmed receiving.
+        if (! empty($status['provider_reference']) && ! $payout->provider_reference) {
+            $payout->forceFill(['provider_reference' => mb_substr($status['provider_reference'], 0, 128), 'rail_state' => 'sent'])->save();
+        }
+        if (! in_array($status['outcome'], ['success', 'failure', 'reversed'], true)) {
+            if ($status['message'] && $status['message'] !== $payout->rail_message) {
+                $payout->forceFill(['rail_message' => mb_substr($status['message'], 0, 255)])->save();
+            }
+
             return null;
         }
 
         // The callback and the scheduled check can race: settle under the payout lock, once.
         try {
-            return DB::transaction(function () use ($payout, $status) {
+            return DB::transaction(function () use ($payout, $status, $rail) {
                 $locked = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
-                if ($locked->status !== 'processing' || $locked->rail !== 'azampay') {
+                if ($locked->status !== 'processing' || $locked->rail !== $rail->code()) {
                     return null; // already settled by the other path, or by finance
                 }
 
-                $status['outcome'] === 'success'
-                    ? $this->complete($locked, $status['reference'] ?? $locked->provider_reference, null)
-                    : $this->fail($locked, 'Azampay: '.($status['message'] ?? 'the transfer failed.'), null);
+                if ($status['outcome'] === 'success') {
+                    $this->complete($locked, $status['reference'] ?? $locked->provider_reference, null, $status['fee'] ?? null);
 
-                return $status['outcome'] === 'success' ? 'completed' : 'failed';
+                    return 'completed';
+                }
+
+                $this->fail($locked, $rail->label().': '.($status['message'] ?? ($status['outcome'] === 'reversed' ? 'the transfer was reversed.' : 'the transfer failed.')), null);
+
+                return 'failed';
             });
         } catch (ValidationException) {
             return null;
         }
+    }
+
+    /**
+     * A completed payout the rail later reversed: the merchant's money came back to NguzoPay.
+     * Nothing is booked automatically; finance is alerted (audit + error report) to decide.
+     */
+    private function checkReversal(Payout $payout): void
+    {
+        if ($payout->rail !== 'snippe' || $payout->rail_state === 'reversed') {
+            return;
+        }
+
+        $status = $this->rail('snippe')->status($payout->loadMissing('business'));
+        if ($status['outcome'] !== 'reversed') {
+            return;
+        }
+
+        $payout->forceFill(['rail_state' => 'reversed', 'rail_message' => 'Snippe reversed this payout after it completed. Finance must review it.'])->save();
+        $this->audit->record('payout.reversed_by_rail', $payout, ['reference' => $payout->reference, 'rail' => 'snippe', 'amount' => $payout->amount], business: $payout->business);
+        report(new \RuntimeException("Snippe reversed completed payout {$payout->reference}; finance must review it."));
     }
 
     /** @return array<string, mixed> */
@@ -333,7 +408,13 @@ class PayoutService
             throw ValidationException::withMessages(['recipient_account' => 'Enter a valid bank account number.']);
         }
 
-        return ['channel' => 'bank', 'operator' => null, 'bank_name' => trim((string) $data['bank_name']), 'recipient_account' => $account, 'recipient_name' => trim($data['recipient_name'])];
+        // Stored by its standard name, so a payout rail can find the bank's code (D-042).
+        $bank = TanzanianBanks::codeFor($data['bank_name'] ?? null);
+        if (! $bank) {
+            throw ValidationException::withMessages(['bank_name' => 'Choose the bank from the list.']);
+        }
+
+        return ['channel' => 'bank', 'operator' => null, 'bank_name' => TanzanianBanks::ALL[$bank], 'recipient_account' => $account, 'recipient_name' => trim($data['recipient_name'])];
     }
 
     private function fee(): int

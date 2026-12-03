@@ -8,9 +8,13 @@ use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Services\AllocationService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Models\Payment;
+use App\Domain\Developers\Webhooks\WebhookDispatcher;
+use App\Domain\Developers\Webhooks\WebhookPayloads;
 use App\Domain\Ledger\Services\Ledger;
+use App\Domain\Notifications\Services\SmsNotifier;
 use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Collection;
+use Throwable;
 
 /**
  * Records money that has arrived, from any channel (mobile-money push or a
@@ -24,6 +28,8 @@ class PaymentRecorder
         private readonly FeeCalculator $fees,
         private readonly Ledger $ledger,
         private readonly AuditLogger $audit,
+        private readonly WebhookDispatcher $webhooks,
+        private readonly SmsNotifier $sms,
     ) {}
 
     /**
@@ -37,7 +43,7 @@ class PaymentRecorder
         // A manual payment never passed through NguzoPay: no fees, no ledger entry, no settlement.
         $offPlatform = ($attributes['provider'] ?? null) === Payment::MANUAL;
         $providerFee = $offPlatform ? 0 : ($reportedProviderFee ?? $this->fees->estimatedProviderFee($attributes['provider'], $amount));
-        $split = $offPlatform ? ['provider_fee' => 0, 'platform_fee' => 0, 'net' => $amount] : $this->fees->split($business, $amount, $providerFee);
+        $split = $offPlatform ? ['provider_fee' => 0, 'platform_fee' => 0, 'net' => $amount] : $this->fees->split($business, $amount, $providerFee, $attributes['provider'] ?? null, $attributes['channel'] ?? null);
 
         $payment = Payment::create($attributes + [
             'business_id' => $business->id,
@@ -83,6 +89,14 @@ class PaymentRecorder
             'invoice' => $invoice?->number,
             'credited' => $credited ?: null,
         ]), business: $business);
+
+        // Tell the merchant's systems and the payer. Neither may undo a recorded payment.
+        try {
+            $this->webhooks->emit($business->id, 'payment.succeeded', WebhookPayloads::payment($payment));
+            $this->sms->receipt($payment);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return $payment;
     }

@@ -9,7 +9,9 @@ use App\Domain\Collections\Reports\PaymentsReport;
 use App\Domain\Collections\Reports\SettlementsReport;
 use App\Domain\Collections\Services\CollectionsSummary;
 use App\Domain\Collections\Services\ManualPaymentService;
+use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Ledger\Services\Ledger;
+use App\Domain\Notifications\Services\SmsNotifier;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PaymentResource;
 use App\Http\Resources\SettlementResource;
@@ -101,5 +103,15 @@ class PaymentController extends Controller
             'pending_payout' => (int) $business->settlements()->where('status', 'pending_payout')->sum('net_amount'),
             'awaiting_payer' => PaymentIntent::where('business_id', $business->id)->whereIn('status', ['pending', 'processing'])->count(),
         ]]);
+    }
+
+    /** Send (or resend) the receipt to the payer by SMS (D-040). */
+    public function sendReceipt(Business $business, Payment $payment, SmsNotifier $sms): JsonResponse
+    {
+        $this->authorize('collect', $business);
+
+        $message = $sms->receipt($payment, force: true);
+
+        return response()->json(['data' => ['id' => $message->id, 'to' => PhoneNumber::mask($message->to), 'status' => $message->status, 'body' => $message->body]], 202);
     }
 }

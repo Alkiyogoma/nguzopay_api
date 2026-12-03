@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * Eloquent cast: `'credentials' => VaultEncrypted::class.':json'` or `VaultEncrypted::class`.
  * The context binds the ciphertext to table + primary key + column.
- * The model must have its primary key before saving (ULIDs or explicit ids).
+ * The model must have its primary key before the attribute is set (assign the ULID first).
  */
 class VaultEncrypted implements CastsAttributes
 {
@@ -31,12 +31,11 @@ class VaultEncrypted implements CastsAttributes
             return null;
         }
 
-        if ($model->getKey() === null && method_exists($model, 'newUniqueId')) {
-            $model->setAttribute($model->getKeyName(), $model->newUniqueId());
-        }
-
+        // The key cannot be generated here: Eloquent replaces the attributes with the
+        // cast's result, which would drop an id set from inside the cast, so the
+        // ciphertext would be bound to an id the row never gets. Set the id first.
         if ($model->getKey() === null) {
-            throw new VaultException('Vault-encrypted attributes need the model key before they are set.');
+            throw new VaultException('Vault-encrypted attributes need the model key before they are set (e.g. $model->id = $model->newUniqueId()).');
         }
 
         $plain = $this->format === 'json' ? json_encode($value, JSON_THROW_ON_ERROR) : (string) $value;

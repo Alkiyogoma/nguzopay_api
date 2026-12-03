@@ -14,6 +14,7 @@ use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
 use App\Domain\Collections\Models\Settlement;
 use App\Domain\Developers\Models\ApiKey;
+use App\Domain\Developers\Models\WebhookEndpoint;
 use App\Domain\Identity\Models\User;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
@@ -46,6 +47,8 @@ class Business extends Model
             'submitted_at' => 'datetime',
             'recommended_at' => 'datetime',
             'decided_at' => 'datetime',
+            'sms_receipts' => 'boolean',
+            'sms_invoices' => 'boolean',
         ];
     }
 
@@ -84,6 +87,18 @@ class Business extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(BusinessDocument::class);
+    }
+
+    /** Approved branded sender ID, or the platform's (D-040). */
+    public function smsSenderId(): string
+    {
+        return $this->senderIds()->where('status', 'approved')->value('sender_id')
+            ?? (string) config('nguzopay.sms.default_sender_id');
+    }
+
+    public function webhookEndpoints(): HasMany
+    {
+        return $this->hasMany(WebhookEndpoint::class);
     }
 
     public function senderIds(): HasMany

@@ -200,7 +200,7 @@ return [
         'supervisor-1' => [
             'connection' => 'redis',
             // "sms" first: OTP codes are time-sensitive.
-            'queue' => ['payments', 'sms', 'default'],
+            'queue' => ['payments', 'sms', 'default', 'webhooks'], // webhooks: merchant deliveries, kept apart so a slow merchant never delays SMS codes
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,

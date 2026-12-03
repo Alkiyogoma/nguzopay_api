@@ -88,7 +88,8 @@ class SnippeRecoveryTest extends CollectionsTestCase
         $this->signed($this->event('payment.updated', ['status' => 'pending']), 'prefixed')->assertOk();
         $this->signed($this->event('payment.updated', ['status' => 'pending']), 'base64')->assertOk();
 
-        // Legacy callbacks carry no timestamp header and sign the raw body alone.
+        // Legacy callbacks carry no timestamp header and sign the raw body alone (accepted only when switched on).
+        config(['nguzopay.payments.snippe.accept_legacy_signature' => true]);
         $legacy = ['event' => 'payment.completed', 'reference' => 'snp-ref-1', 'status' => 'completed', 'amount' => ['value' => 50_000, 'currency' => 'TZS']];
         $this->postWebhook($legacy, ['HTTP_X_WEBHOOK_SIGNATURE' => hash_hmac('sha256', json_encode($legacy), self::SECRET)])->assertOk();
         $this->assertSame(1, Payment::count());

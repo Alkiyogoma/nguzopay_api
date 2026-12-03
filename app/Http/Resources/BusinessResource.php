@@ -42,6 +42,11 @@ class BusinessResource extends JsonResource
             'parent_id' => $this->parent_id,
             'sender_id' => $this->whenLoaded('senderIds', fn () => $this->senderIds->first()
                 ? new SenderIdResource($this->senderIds->first()) : null),
+            'sms' => [
+                'receipts' => (bool) ($this->sms_receipts ?? true),
+                'invoices' => (bool) ($this->sms_invoices ?? false),
+                'language' => $this->sms_language ?? 'sw',
+            ],
             'my_role' => $role?->value,
             'my_permissions' => $role ? array_map(fn ($p) => $p->value, $role->permissions()) : [],
             $this->mergeWhen($request->routeIs('v1.admin.*'), fn () => [

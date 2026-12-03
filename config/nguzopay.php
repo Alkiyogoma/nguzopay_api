@@ -41,6 +41,21 @@ return [
         ],
     ],
 
+    /*
+    | Outbound webhooks to merchants (D-038). Private/loopback targets are refused
+    | unless this is on (local development and tests only; security-check fails it in production).
+    */
+    'webhooks' => [
+        'timeout' => (int) env('WEBHOOKS_TIMEOUT', 10),
+        'allow_private_targets' => (bool) env('WEBHOOKS_ALLOW_PRIVATE_TARGETS', false),
+        'event_retention_days' => (int) env('WEBHOOKS_RETENTION_DAYS', 90),
+    ],
+
+    // Merchant API request logs shown in the developer portal (D-039).
+    'api_logs' => [
+        'retention_days' => (int) env('API_LOG_RETENTION_DAYS', 30),
+    ],
+
     'invitations' => [
         'ttl_days' => 7,
     ],
@@ -75,8 +90,12 @@ return [
             'timeout' => (int) env('SNIPPE_TIMEOUT', 15),
             // Snippe wants a payer email; used when the customer has none and the business has none.
             'fallback_email' => env('SNIPPE_FALLBACK_EMAIL'),
-            // Older Snippe callbacks have no timestamp header and sign the body alone.
-            'accept_legacy_signature' => (bool) env('SNIPPE_ACCEPT_LEGACY_SIGNATURE', true),
+            // Legacy (2026-01-01) callbacks have no X-Webhook-Timestamp and sign the body alone.
+            // Snippe's current API signs "{timestamp}.{body}", so this is off unless a merchant account still needs it.
+            'accept_legacy_signature' => (bool) env('SNIPPE_ACCEPT_LEGACY_SIGNATURE', false),
+            // Payouts (D-042): sent by NGUZO finance from the admin payout drawer, paid from the Snippe balance.
+            'payouts_enabled' => (bool) env('SNIPPE_PAYOUTS_ENABLED', false),
+            'payout_min' => (int) env('SNIPPE_PAYOUT_MIN', 5000), // Snippe's minimum payout
         ],
 
         'azampay' => [

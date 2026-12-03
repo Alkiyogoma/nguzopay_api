@@ -8,6 +8,7 @@ use App\Domain\Identity\Models\User;
 use App\Domain\Platform\Services\AuditLogger;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /** Secret keys are "np_sk_" + 40 random characters, returned once and stored only as a SHA-256 hash. */
 class ApiKeyService
@@ -16,30 +17,60 @@ class ApiKeyService
 
     public function __construct(private readonly AuditLogger $audit) {}
 
-    /** @return array{0: ApiKey, 1: string} the key and its secret (shown once) */
-    public function create(Business $business, string $name, array $scopes, ?CarbonInterface $expiresAt, User $actor): array
+    public const SIGNING_PREFIX = 'np_sig_';
+
+    /** @return array{0: ApiKey, 1: string, 2: string} the key, its secret and its signing secret (both shown once) */
+    public function create(Business $business, string $name, array $scopes, ?CarbonInterface $expiresAt, User $actor, bool $requireSignature = false): array
     {
         $secret = self::PREFIX.Str::random(40);
+        $signing = self::SIGNING_PREFIX.Str::random(40);
 
-        $key = $business->apiKeys()->create([
+        $key = new ApiKey([
             'name' => $name,
             'prefix' => substr($secret, 0, 14),
             'token_hash' => ApiKey::hash($secret),
             'scopes' => array_values(array_unique($scopes)),
             'expires_at' => $expiresAt,
             'created_by' => $actor->id,
+            'require_signature' => $requireSignature,
         ]);
+        $key->id = $key->newUniqueId();
+        $key->business_id = $business->id;
+        $key->signing_secret = $signing;
+        $key->save();
 
-        $this->audit->record('api_key.created', $key, ['name' => $name, 'prefix' => $key->prefix, 'scopes' => $key->scopes], actor: $actor, business: $business);
+        $this->audit->record('api_key.created', $key, ['name' => $name, 'prefix' => $key->prefix, 'scopes' => $key->scopes, 'require_signature' => $requireSignature], actor: $actor, business: $business);
 
-        return [$key, $secret];
+        return [$key, $secret, $signing];
+    }
+
+    /** New signing secret (D-039); the old one stops working at once. */
+    public function rollSigningSecret(ApiKey $key, User $actor): string
+    {
+        $signing = self::SIGNING_PREFIX.Str::random(40);
+        $key->signing_secret = $signing;
+        $key->save();
+        $this->audit->record('api_key.signing_secret_rolled', $key, ['prefix' => $key->prefix], actor: $actor, business: $key->loadMissing('business')->business);
+
+        return $signing;
+    }
+
+    public function requireSignature(ApiKey $key, bool $required, User $actor): ApiKey
+    {
+        if ($required && ! $key->signing_secret) {
+            throw ValidationException::withMessages(['require_signature' => 'Create a signing secret for this key first.']);
+        }
+        $key->forceFill(['require_signature' => $required])->save();
+        $this->audit->record('api_key.signature_requirement_changed', $key, ['prefix' => $key->prefix, 'required' => $required], actor: $actor, business: $key->loadMissing('business')->business);
+
+        return $key;
     }
 
     public function revoke(ApiKey $key, User $actor): ApiKey
     {
         if (! $key->revoked_at) {
             $key->forceFill(['revoked_at' => now()])->save();
-            $this->audit->record('api_key.revoked', $key, ['name' => $key->name, 'prefix' => $key->prefix], actor: $actor, business: $key->business);
+            $this->audit->record('api_key.revoked', $key, ['name' => $key->name, 'prefix' => $key->prefix], actor: $actor, business: $key->loadMissing('business')->business);
         }
 
         return $key;

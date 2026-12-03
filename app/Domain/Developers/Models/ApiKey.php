@@ -4,6 +4,7 @@ namespace App\Domain\Developers\Models;
 
 use App\Domain\Business\Models\Business;
 use App\Domain\Identity\Models\User;
+use App\Domain\Platform\Vault\VaultEncrypted;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,16 +22,19 @@ class ApiKey extends Model
         'customers:read' => 'Read customers',
         'customers:write' => 'Create customers',
         'invoices:read' => 'Read invoices',
+        'sandbox:simulate' => 'Complete test payments (sandbox only)',
     ];
 
     protected $guarded = [];
 
-    protected $hidden = ['token_hash'];
+    protected $hidden = ['token_hash', 'signing_secret'];
 
     protected function casts(): array
     {
         return [
             'scopes' => 'array',
+            'signing_secret' => VaultEncrypted::class,
+            'require_signature' => 'boolean',
             'last_used_at' => 'datetime',
             'expires_at' => 'datetime',
             'revoked_at' => 'datetime',

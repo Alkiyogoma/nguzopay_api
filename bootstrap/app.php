@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureBillerSource;
 use App\Http\Middleware\EnsureNmbToken;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\EnsureTwoFactorEnabled;
+use App\Http\Middleware\LogApiRequest;
 use App\Http\Middleware\LogBillerCall;
 use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
@@ -29,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'azampay.billpay' => EnsureAzampayBillPay::class,
             'biller.log' => LogBillerCall::class,
             'api.key' => AuthenticateApiKey::class,
+            'api.log' => LogApiRequest::class,
         ]);
         $middleware->append(SecurityHeaders::class);
         // The Next.js portal proxies API calls and forwards the client IP, so

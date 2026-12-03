@@ -16,6 +16,8 @@ class ApiKeyResource extends JsonResource
             'name' => $this->name,
             'prefix' => $this->prefix,
             'scopes' => $this->scopes,
+            'has_signing_secret' => ($this->resource->getAttributes()['signing_secret'] ?? null) !== null,
+            'require_signature' => (bool) $this->require_signature,
             'last_used_at' => $this->last_used_at?->toIso8601String(),
             'last_used_ip' => $this->last_used_ip,
             'expires_at' => $this->expires_at?->toIso8601String(),

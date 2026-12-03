@@ -15,6 +15,11 @@ class WebhookController extends Controller
     {
         abort_unless($providers->isEnabled($provider), 404);
 
+        // Snippe may send payout events to the collections URL too (account-level webhook).
+        if ($provider === 'snippe' && SnippePayoutWebhookController::isPayoutEvent($request, $providers)) {
+            return app()->call([app(SnippePayoutWebhookController::class), '__invoke'], ['request' => $request]);
+        }
+
         $result = $ingestor->ingest($provider, $request);
 
         return response()->json(['status' => $result['status']], $result['http']);

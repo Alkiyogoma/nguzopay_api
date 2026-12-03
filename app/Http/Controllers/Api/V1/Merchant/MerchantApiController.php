@@ -3,23 +3,29 @@
 namespace App\Http\Controllers\Api\V1\Merchant;
 
 use App\Domain\Billing\Models\Customer;
+use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Services\ControlNumberService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
+use App\Domain\Collections\Providers\MockProvider;
+use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Collections\Services\PaymentIntentService;
+use App\Domain\Collections\Services\WebhookIngestor;
 use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Payouts\Services\PayoutService;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CustomerResource;
+use App\Http\Resources\InvoiceResource;
 use App\Http\Resources\PaymentIntentResource;
 use App\Http\Resources\PaymentResource;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The merchant API (D-028): what a merchant's own system may do with an API key.
@@ -137,5 +143,53 @@ class MerchantApiController extends Controller
         $audit->record('customer.created', $customer, ['name' => $customer->name, 'via' => 'api'], business: $business);
 
         return (new CustomerResource($customer->load('accountNumber', 'group')))->response()->setStatusCode(201);
+    }
+
+    public function invoices(Request $request): AnonymousResourceCollection
+    {
+        $f = $request->validate([
+            'status' => ['nullable', Rule::in(['open', 'partially_paid', 'paid', 'void'])],
+            'customer_id' => ['nullable', 'string'],
+            'external_reference' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        return InvoiceResource::collection(
+            Invoice::where('business_id', $this->business($request)->id)->with('customer', 'controlNumber')
+                ->when($f['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
+                ->when($f['customer_id'] ?? null, fn ($q, $id) => $q->where('customer_id', $id))
+                ->when($f['external_reference'] ?? null, fn ($q, $r) => $q->where('external_reference', $r))
+                ->latest()->paginate(min(100, (int) $request->query('per_page', 25)))
+        );
+    }
+
+    public function invoice(Request $request, string $id): InvoiceResource
+    {
+        return new InvoiceResource(Invoice::where('business_id', $this->business($request)->id)->with('customer', 'controlNumber', 'lines', 'installments')->findOrFail($id));
+    }
+
+    /**
+     * Sandbox only: complete or fail a test (mock) payment request, as the payer would.
+     * Refused in production and for real providers.
+     */
+    public function simulate(Request $request, string $id, ProviderRegistry $providers, WebhookIngestor $ingestor): PaymentIntentResource
+    {
+        $data = $request->validate([
+            'outcome' => ['required', Rule::in(['success', 'failure'])],
+            'amount' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $intent = PaymentIntent::where('business_id', $this->business($request)->id)->findOrFail($id);
+        $attempt = $intent->attempts()->reorder('id', 'desc')->first();
+
+        if (app()->isProduction() || ! $attempt || $attempt->provider !== 'mock' || ! $providers->isEnabled('mock')) {
+            throw ValidationException::withMessages(['outcome' => 'Only sandbox (mock) payment requests can be simulated.']);
+        }
+
+        $webhook = app(MockProvider::class)->simulate($attempt->load('intent'), $data['outcome'], $data['amount'] ?? null);
+        $ingestor->ingest('mock', Request::create('/api/v1/webhooks/mock', 'POST', server: [
+            'HTTP_X_MOCK_SIGNATURE' => $webhook['signature'],
+            'CONTENT_TYPE' => 'application/json',
+        ], content: $webhook['body']));
+
+        return new PaymentIntentResource($intent->refresh()->load('customer', 'invoice', 'attempts', 'payment'));
     }
 }

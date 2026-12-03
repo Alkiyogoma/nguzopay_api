@@ -7,6 +7,8 @@ use App\Domain\Billing\Models\InvoiceBatch;
 use App\Domain\Billing\Services\InvoiceService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Reports\InvoicesReport;
+use App\Domain\Identity\Support\PhoneNumber;
+use App\Domain\Notifications\Services\SmsNotifier;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\InvoiceResource;
 use Illuminate\Http\JsonResponse;
@@ -38,6 +40,7 @@ class InvoiceController extends Controller
             'due_date' => ['nullable', 'date'],
             'allow_partial' => ['sometimes', 'boolean'],
             'min_amount' => ['nullable', 'integer', 'min:1'],
+            'send_sms' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1', 'max:100'],
             'lines.*.description' => ['required', 'string', 'max:255'],
             'lines.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
@@ -68,6 +71,7 @@ class InvoiceController extends Controller
             'due_date' => ['nullable', 'date'],
             'allow_partial' => ['sometimes', 'boolean'],
             'min_amount' => ['nullable', 'integer', 'min:1'],
+            'send_sms' => ['sometimes', 'boolean'],
             'lines' => ['required', 'array', 'min:1', 'max:100'],
             'lines.*.description' => ['required', 'string', 'max:255'],
             'lines.*.quantity' => ['sometimes', 'integer', 'min:1', 'max:100000'],
@@ -120,5 +124,15 @@ class InvoiceController extends Controller
             'applied' => $applied,
             'data' => new InvoiceResource($invoice->refresh()->load('customer', 'lines', 'installments', 'allocations.installment', 'controlNumber')),
         ]);
+    }
+
+    /** Send (or resend) the invoice to the customer's phone by SMS (D-040). */
+    public function sendSms(Business $business, Invoice $invoice, SmsNotifier $sms): JsonResponse
+    {
+        $this->authorize('collect', $business);
+
+        $message = $sms->invoice($invoice);
+
+        return response()->json(['data' => ['id' => $message->id, 'to' => PhoneNumber::mask($message->to), 'status' => $message->status, 'body' => $message->body]], 202);
     }
 }

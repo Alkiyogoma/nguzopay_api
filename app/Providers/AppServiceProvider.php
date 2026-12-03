@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Domain\Business\Models\Business;
 use App\Domain\Business\Policies\BusinessPolicy;
+use App\Domain\Developers\Webhooks\WebhookTriggers;
 use App\Domain\Identity\Models\User;
 use App\Domain\Notifications\Sms\DarSmsSender;
 use App\Domain\Notifications\Sms\LogSmsSender;
@@ -46,6 +47,9 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Status changes that notify merchants' webhook endpoints (D-038).
+        WebhookTriggers::register();
+
         // Catch N+1 queries and silently dropped attributes outside production.
         Model::preventLazyLoading(! $this->app->isProduction());
         Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());
@@ -80,6 +84,12 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('darsms', fn () => Limit::perMinute(150));
+
+        // Merchant staff resending receipts/invoices by SMS (each one costs money).
+        RateLimiter::for('sms-send', fn (Request $request) => [
+            Limit::perMinute(10)->by('user:'.$request->user()?->getKey()),
+            Limit::perHour(200)->by('user:'.$request->user()?->getKey()),
+        ]);
 
         // Provider callbacks: generous, but bounded per source IP.
         // Merchant API: per key (falls back to IP for a missing or bad key).

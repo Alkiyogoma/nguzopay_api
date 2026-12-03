@@ -53,7 +53,17 @@ class IntegrationStatus
                 ['Wallets only: Airtel, Mixx by Yas, AzamPesa (D-033).', ...(config($disbursement.'.callback_ips') ? [] : ['No callback IP list set (AZAMPAY_DISBURSEMENT_CALLBACK_IPS).'])]),
             $this->row('snippe', 'Snippe mobile money', 'collections', $enabled('snippe'),
                 [...$listed('snippe'), ...$this->missing($p.'snippe', ['api_key' => 'SNIPPE_API_KEY', 'webhook_secret' => 'SNIPPE_WEBHOOK_SECRET'])],
-                ['Webhook' => "{$webhooks}/webhooks/snippe"], ['Sandbox only until the BoT licence is confirmed (D-017).']),
+                ['Webhook' => "{$webhooks}/webhooks/snippe"], [
+                    'Sandbox only until the BoT licence is confirmed (D-017).',
+                    ...(config($p.'snippe.fallback_email') ? [] : ['No SNIPPE_FALLBACK_EMAIL: Snippe refuses payers without an email when neither the customer nor the business has one.']),
+                ]),
+            $this->row('snippe_payouts', 'Snippe payouts', 'payouts', (bool) config($p.'snippe.payouts_enabled'),
+                [
+                    ...$this->missing($p.'snippe', ['api_key' => 'SNIPPE_API_KEY', 'webhook_secret' => 'SNIPPE_WEBHOOK_SECRET']),
+                    ...(config($p.'snippe.payouts_enabled') ? [] : ['SNIPPE_PAYOUTS_ENABLED']),
+                ],
+                ['Payout webhook (sent with each payout)' => "{$webhooks}/webhooks/snippe-payouts"],
+                ['Airtel Money, Mixx by Yas, HaloPesa and 40+ banks, from the Snippe balance (D-042).', 'The API key needs the disbursement:read and disbursement:create scopes.']),
             $this->row('selcom', 'Selcom mobile money', 'collections', $enabled('selcom'),
                 [...$listed('selcom'), ...$this->missing($p.'selcom', ['vendor' => 'SELCOM_VENDOR', 'api_key' => 'SELCOM_API_KEY', 'api_secret' => 'SELCOM_API_SECRET'])],
                 ['Webhook (per order)' => "{$webhooks}/webhooks/selcom"], []),

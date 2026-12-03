@@ -1,4 +1,5 @@
-# /etc/cron.d/nguzopay — Laravel scheduler (reconcile every minute, settlements, Azampay payout checks).
+# /etc/cron.d/nguzopay — Laravel scheduler (reconcile every minute, settlements, payout rail checks,
+# merchant webhook retries, log pruning).
 # On the STANDBY server keep the scheduler line commented out until failover.
 * * * * * nguzopay cd /var/www/nguzopay_api && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
 

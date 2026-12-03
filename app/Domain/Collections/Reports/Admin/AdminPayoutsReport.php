@@ -29,7 +29,7 @@ class AdminPayoutsReport extends PayoutsReport
 
     protected function rules(): array
     {
-        return [...parent::rules(), ...$this->businessRules(), 'rail' => ['nullable', 'in:azampay,manual']];
+        return [...parent::rules(), ...$this->businessRules(), 'rail' => ['nullable', 'in:azampay,snippe,manual']];
     }
 
     protected function filter(Builder $query, array $f): void
@@ -37,7 +37,7 @@ class AdminPayoutsReport extends PayoutsReport
         parent::filter($query, $f);
         $this->filterBusinesses($query, $f, 'payouts.business_id');
         match ($f['rail'] ?? null) {
-            'azampay' => $query->where('payouts.rail', 'azampay'),
+            'azampay', 'snippe' => $query->where('payouts.rail', $f['rail']),
             'manual' => $query->whereNull('payouts.rail'),
             default => null,
         };
@@ -45,7 +45,7 @@ class AdminPayoutsReport extends PayoutsReport
 
     protected function describe(array $f): array
     {
-        $rail = ['azampay' => 'Sent via Azampay', 'manual' => 'Paid by hand'][$f['rail'] ?? ''] ?? null;
+        $rail = ['azampay' => 'Sent via Azampay', 'snippe' => 'Sent via Snippe', 'manual' => 'Paid by hand'][$f['rail'] ?? ''] ?? null;
 
         return [...$this->describeBusinesses($f), ...parent::describe($f), ...($rail ? ["Paid: {$rail}"] : [])];
     }

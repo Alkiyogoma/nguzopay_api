@@ -10,6 +10,10 @@ Artisan::command('inspire', function () {
 use App\Domain\Collections\Services\PaymentIntentService;
 use App\Domain\Collections\Services\PaymentReconciler;
 use App\Domain\Collections\Services\SettlementService;
+use App\Domain\Developers\Jobs\DeliverWebhook;
+use App\Domain\Developers\Models\ApiRequestLog;
+use App\Domain\Developers\Models\WebhookDelivery;
+use App\Domain\Developers\Models\WebhookEvent;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
 use Carbon\CarbonImmutable;
@@ -29,10 +33,12 @@ Artisan::command('nguzopay:settlements:close {--date= : Settlement date (YYYY-MM
     $this->info($created->count().' settlement(s) created, net '.number_format($created->sum('net_amount')).' TZS.');
 })->purpose('Close the T+0 settlement for every business (D-016)');
 
-Artisan::command('nguzopay:payouts:check-azampay', function (PayoutService $payouts) {
-    // Payouts sent through Azampay still waiting: settle them from Azampay's status endpoint.
+$checkRailPayouts = function (PayoutService $payouts) {
+    // Payouts sent through a rail (Azampay, Snippe) still waiting: settle them from the rail's status endpoint.
+    // Snippe payouts without a reference (unclear send) are asked again with the same Idempotency-Key.
     $done = 0;
-    Payout::where('rail', 'azampay')->where('status', 'processing')->whereNotNull('provider_reference')
+    Payout::whereIn('rail', ['azampay', 'snippe'])->where('status', 'processing')
+        ->where(fn ($q) => $q->whereNotNull('provider_reference')->orWhere('rail', 'snippe'))
         ->where('rail_sent_at', '<', now()->subMinutes(2))->orderBy('rail_sent_at')->limit(200)->get()
         ->each(function (Payout $payout) use ($payouts, &$done) {
             try {
@@ -41,11 +47,30 @@ Artisan::command('nguzopay:payouts:check-azampay', function (PayoutService $payo
                 report($e); // one bad answer must not stop the others
             }
         });
-    $this->info("Settled {$done} Azampay payout(s) from status.");
-})->purpose('Confirm Azampay payouts from the status endpoint (the callback is unsigned)');
+    $this->info("Settled {$done} rail payout(s) from status.");
+};
+Artisan::command('nguzopay:payouts:check-rails', $checkRailPayouts)->purpose('Confirm Azampay and Snippe payouts from their status endpoints');
+Artisan::command('nguzopay:payouts:check-azampay', $checkRailPayouts)->purpose('Old name of nguzopay:payouts:check-rails');
 
+Artisan::command('nguzopay:webhooks:retry', function () {
+    // Deliveries due for another attempt (and any first attempt whose job was lost).
+    $due = WebhookDelivery::where('status', 'pending')->where('next_attempt_at', '<=', now())
+        ->where(fn ($q) => $q->where('attempts', '>', 0)->orWhere('created_at', '<', now()->subMinutes(2)))
+        ->orderBy('next_attempt_at')->limit(500)->pluck('id');
+    $due->each(fn (string $id) => DeliverWebhook::dispatch($id));
+    $this->info("Queued {$due->count()} webhook deliver(ies).");
+})->purpose('Retry merchant webhook deliveries that are due (D-038)');
+
+Artisan::command('nguzopay:developers:prune', function () {
+    $logs = ApiRequestLog::where('created_at', '<', now()->subDays((int) config('nguzopay.api_logs.retention_days')))->delete();
+    $events = WebhookEvent::where('created_at', '<', now()->subDays((int) config('nguzopay.webhooks.event_retention_days')))->delete();
+    $this->info("Deleted {$logs} API log row(s) and {$events} webhook event(s).");
+})->purpose('Drop old API request logs and webhook events');
+
+Schedule::command('nguzopay:webhooks:retry')->everyMinute()->withoutOverlapping()->onOneServer();
+Schedule::command('nguzopay:developers:prune')->dailyAt('02:30')->onOneServer();
 Schedule::command('nguzopay:payments:reconcile')->everyMinute()->withoutOverlapping();
-Schedule::command('nguzopay:payouts:check-azampay')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('nguzopay:payouts:check-rails')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 Schedule::command('nguzopay:settlements:close')
     ->dailyAt((string) config('nguzopay.settlement.cutoff'))
     ->timezone((string) config('nguzopay.settlement.timezone'))

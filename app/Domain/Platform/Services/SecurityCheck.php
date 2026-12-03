@@ -31,11 +31,16 @@ class SecurityCheck
             ['Mock provider is off', ! in_array('mock', $providers, true), 'Remove "mock" from PAYMENTS_PROVIDERS.'],
             ['Only active businesses collect', (bool) config($p.'require_active_business'), 'Set PAYMENTS_REQUIRE_ACTIVE_BUSINESS=true.'],
             ['Azampay callbacks must be signed', ! config($p.'azampay.allow_unsigned'), 'Set AZAMPAY_ALLOW_UNSIGNED=false.'],
-            ['Snippe callbacks need a timestamp', ! config($p.'snippe.accept_legacy_signature'), 'Set SNIPPE_ACCEPT_LEGACY_SIGNATURE=false once Snippe sends timestamped signatures (replay protection).'],
+            ['Snippe callbacks need a timestamp', ! config($p.'snippe.accept_legacy_signature'), 'Set SNIPPE_ACCEPT_LEGACY_SIGNATURE=false: Snippe signs "{timestamp}.{body}" (replay protection).'],
+            ['Webhooks cannot reach private addresses', ! config('nguzopay.webhooks.allow_private_targets'), 'Set WEBHOOKS_ALLOW_PRIVATE_TARGETS=false (it lets merchant webhooks reach internal services).'],
             ['Idle sessions sign out', (int) config('nguzopay.auth.idle_timeout_minutes') > 0, 'Set AUTH_IDLE_TIMEOUT_MINUTES (default 120).'],
             ['Portal sessions are at most 7 days', (int) config('nguzopay.auth.token_ttl_minutes') <= 60 * 24 * 7, 'Lower AUTH_TOKEN_TTL_MINUTES.'],
             ['Password hashing cost ≥ 12', (int) config('hashing.bcrypt.rounds', 12) >= 12, 'Set BCRYPT_ROUNDS=12 or more.'],
         ];
+
+        if (in_array('snippe', $providers, true)) {
+            $checks[] = ['Snippe webhook secret is set', filled(config($p.'snippe.webhook_secret')), 'Set SNIPPE_WEBHOOK_SECRET (Snippe dashboard → Settings → Webhook Secret); without it every Snippe callback is refused.'];
+        }
 
         // Bank billers configured without a source-IP list are refused in production (EnsureBillerSource).
         foreach (['crdb' => filled(config($p.'crdb.institution_id')), 'nmb' => filled(config($p.'nmb.bearer_token'))] as $bank => $configured) {

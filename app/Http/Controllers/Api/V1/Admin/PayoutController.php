@@ -9,7 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\PayoutResource;
 use Illuminate\Http\Request;
 
-/** NGUZO finance pays withdrawals by hand or sends them through Azampay (wallets only), and records outcomes here. */
+/** NGUZO finance pays withdrawals by hand or sends them through a payout rail (Azampay, Snippe), and records outcomes here. */
 class PayoutController extends Controller
 {
     public function __construct(private readonly PayoutService $payouts) {}
@@ -46,7 +46,15 @@ class PayoutController extends Controller
         return new PayoutResource($this->payouts->sendViaAzampay($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
     }
 
-    /** Ask Azampay now how a sent payout ended. */
+    /** Send the payout through a payout rail: Azampay (D-033) or Snippe (D-042). */
+    public function sendRail(Request $request, Payout $payout, string $rail, StepUp $stepUp): PayoutResource
+    {
+        $stepUp->confirm($request, $request->user(), "admin.payouts.send_{$rail}");
+
+        return new PayoutResource($this->payouts->sendViaRail($payout, $rail, $request->user())->load('business', 'requestedBy', 'processedBy'));
+    }
+
+    /** Ask the payout's rail now how it ended. */
     public function checkAzampay(Payout $payout): PayoutResource
     {
         $this->payouts->confirmFromRail($payout);

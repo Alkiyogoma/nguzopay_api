@@ -36,16 +36,39 @@ class ApiKeyController extends Controller
             'scopes' => ['required', 'array', 'min:1'],
             'scopes.*' => ['string', Rule::in(array_keys(ApiKey::SCOPES))],
             'expires_in_days' => ['nullable', 'integer', Rule::in([30, 90, 180, 365])],
+            'require_signature' => ['sometimes', 'boolean'],
         ]);
         $stepUp->confirm($request, $request->user(), 'api_keys.create');
 
-        [$key, $secret] = $this->keys->create(
+        [$key, $secret, $signing] = $this->keys->create(
             $business, $data['name'], $data['scopes'],
             ! empty($data['expires_in_days']) ? CarbonImmutable::now()->addDays($data['expires_in_days']) : null,
             $request->user(),
+            (bool) ($data['require_signature'] ?? false),
         );
 
-        return response()->json(['data' => new ApiKeyResource($key->load('creator')), 'secret' => $secret], 201);
+        return response()->json(['data' => new ApiKeyResource($key->load('creator')), 'secret' => $secret, 'signing_secret' => $signing], 201);
+    }
+
+    /** Turn the signature requirement on or off (D-039). Turning it off weakens the key, so both need step-up. */
+    public function update(Request $request, Business $business, ApiKey $apiKey, StepUp $stepUp): ApiKeyResource
+    {
+        $this->authorize('manageApiKeys', $business);
+        $data = $request->validate(['require_signature' => ['required', 'boolean']]);
+        $stepUp->confirm($request, $request->user(), 'api_keys.update');
+
+        return new ApiKeyResource($this->keys->requireSignature($apiKey, $data['require_signature'], $request->user())->load('creator'));
+    }
+
+    public function rollSigningSecret(Request $request, Business $business, ApiKey $apiKey, StepUp $stepUp): JsonResponse
+    {
+        $this->authorize('manageApiKeys', $business);
+        abort_if($apiKey->revoked_at !== null, 422, 'This key is revoked.');
+        $stepUp->confirm($request, $request->user(), 'api_keys.signing_secret');
+
+        $signing = $this->keys->rollSigningSecret($apiKey, $request->user());
+
+        return response()->json(['data' => new ApiKeyResource($apiKey->refresh()->load('creator')), 'signing_secret' => $signing]);
     }
 
     public function destroy(Request $request, Business $business, ApiKey $apiKey): ApiKeyResource

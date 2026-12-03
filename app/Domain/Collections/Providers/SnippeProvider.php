@@ -164,7 +164,13 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
         }
     }
 
-    public function parseNotification(Request $request): ProviderNotification
+    /**
+     * Check a Snippe webhook's signature and return its decoded body. Shared by
+     * collections (/webhooks/snippe) and payouts (/webhooks/snippe-payouts).
+     *
+     * @throws InvalidNotification
+     */
+    public function verifiedBody(Request $request): array
     {
         $secret = (string) config('nguzopay.payments.snippe.webhook_secret');
         if ($secret === '') {
@@ -174,7 +180,17 @@ class SnippeProvider implements CollectionProvider, RecoverableProvider
         $raw = $request->getContent();
         $this->verifySignature($raw, (string) $request->header('X-Webhook-Signature'), $request->header('X-Webhook-Timestamp'), $secret);
 
-        $body = json_decode($raw, true) ?: [];
+        $body = json_decode($raw, true);
+        if (! is_array($body)) {
+            throw new InvalidNotification('Snippe webhook body is not JSON.');
+        }
+
+        return $body;
+    }
+
+    public function parseNotification(Request $request): ProviderNotification
+    {
+        $body = $this->verifiedBody($request);
 
         // 2026-01-25 envelope {id, type, data}; legacy 2026-01-01 is flat {event, ...}.
         $type = $body['type'] ?? $body['event'] ?? null;

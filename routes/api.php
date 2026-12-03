@@ -11,19 +11,23 @@ use App\Http\Controllers\Api\V1\BillerController;
 use App\Http\Controllers\Api\V1\BusinessAuditController;
 use App\Http\Controllers\Api\V1\BusinessController;
 use App\Http\Controllers\Api\V1\Collections;
+use App\Http\Controllers\Api\V1\DeveloperController;
 use App\Http\Controllers\Api\V1\DisbursementCallbackController;
 use App\Http\Controllers\Api\V1\KycController;
 use App\Http\Controllers\Api\V1\Merchant\MerchantApiController;
 use App\Http\Controllers\Api\V1\MetaController;
+use App\Http\Controllers\Api\V1\NotificationController;
+use App\Http\Controllers\Api\V1\PricingController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\PublicDocumentController;
+use App\Http\Controllers\Api\V1\SnippePayoutWebhookController;
 use App\Http\Controllers\Api\V1\StaffController;
 use App\Http\Controllers\Api\V1\WebhookController;
 use Illuminate\Support\Facades\Route;
 
 /*
 | Portal API (/api/v1). Portal users authenticate with Sanctum Bearer tokens.
-| Merchant API keys (np_live_… with HMAC) arrive in P1 on their own guard.
+| Merchant systems use API keys (np_sk_…, optional HMAC request signing, D-039) on /merchant.
 */
 Route::prefix('v1')->name('v1.')->group(function () {
     Route::get('meta', MetaController::class)->name('meta');
@@ -39,7 +43,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
     });
 
     // ── Merchant API (D-028): "Authorization: Bearer np_sk_…", scoped per route ──
-    Route::prefix('merchant')->name('merchant.')->middleware('throttle:merchant-api')->controller(MerchantApiController::class)->group(function () {
+    Route::prefix('merchant')->name('merchant.')->middleware(['api.log', 'throttle:merchant-api'])->controller(MerchantApiController::class)->group(function () {
         Route::get('balance', 'balance')->middleware('api.key:balance:read')->name('balance');
         Route::get('payments', 'payments')->middleware('api.key:payments:read')->name('payments.index');
         Route::get('payments/{id}', 'payment')->middleware('api.key:payments:read')->name('payments.show');
@@ -48,6 +52,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('payment-requests/{id}', 'paymentRequest')->middleware('api.key:payments:read')->name('payment-requests.show');
         Route::get('customers', 'customers')->middleware('api.key:customers:read')->name('customers.index');
         Route::post('customers', 'createCustomer')->middleware('api.key:customers:write')->name('customers.store');
+        Route::get('invoices', 'invoices')->middleware('api.key:invoices:read')->name('invoices.index');
+        Route::get('invoices/{id}', 'invoice')->middleware('api.key:invoices:read')->name('invoices.show');
+        // Sandbox only: finish a test (mock) payment request as the payer would.
+        Route::post('payment-requests/{id}/simulate', 'simulate')->middleware('api.key:sandbox:simulate')->name('payment-requests.simulate');
     });
 
     // ── Authentication ───────────────────────────────────────────────
@@ -88,6 +96,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
     // Azampay disbursement callback (unsigned; payouts settle from Azampay's status endpoint, D-033).
     Route::post('webhooks/azampay-disburse', DisbursementCallbackController::class)->middleware('throttle:webhooks')->name('webhooks.azampay-disburse');
+
+    // Snippe payout events (signed like collections; the payout settles from Snippe's status endpoint, D-042).
+    Route::post('webhooks/snippe-payouts', SnippePayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.snippe-payouts');
 
     // Bank billers (CRDB standard bills). One URL serves verification and payment;
     // /verify and /payment are aliases for banks that want two URLs.
@@ -211,7 +222,33 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('api-keys', [ApiKeyController::class, 'store'])->middleware('throttle:10,1')->name('api-keys.store');
                 Route::post('api-keys/revoke-all', [ApiKeyController::class, 'revokeAll'])->name('api-keys.revoke-all');
                 Route::delete('api-keys/{apiKey}', [ApiKeyController::class, 'destroy'])->name('api-keys.destroy');
+                Route::patch('api-keys/{apiKey}', [ApiKeyController::class, 'update'])->name('api-keys.update');
+                Route::post('api-keys/{apiKey}/signing-secret', [ApiKeyController::class, 'rollSigningSecret'])->name('api-keys.signing-secret');
             });
+            // Developer portal (D-038, D-039): webhooks and API logs, for whoever manages API keys.
+            Route::get('webhook-endpoints', [DeveloperController::class, 'endpoints'])->name('webhook-endpoints.index');
+            Route::get('webhook-endpoints/{webhookEndpoint}/deliveries', [DeveloperController::class, 'deliveries'])->name('webhook-endpoints.deliveries');
+            Route::post('webhook-endpoints/{webhookEndpoint}/test', [DeveloperController::class, 'test'])->middleware('throttle:10,1')->name('webhook-endpoints.test');
+            Route::get('webhook-deliveries/{webhookDelivery}', [DeveloperController::class, 'delivery'])->withoutScopedBindings()->name('webhook-deliveries.show');
+            Route::post('webhook-deliveries/{webhookDelivery}/resend', [DeveloperController::class, 'resend'])->withoutScopedBindings()->middleware('throttle:30,1')->name('webhook-deliveries.resend');
+            Route::middleware('two-factor')->group(function () {
+                Route::post('webhook-endpoints', [DeveloperController::class, 'storeEndpoint'])->middleware('throttle:10,1')->name('webhook-endpoints.store');
+                Route::patch('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'updateEndpoint'])->name('webhook-endpoints.update');
+                Route::post('webhook-endpoints/{webhookEndpoint}/roll-secret', [DeveloperController::class, 'rollSecret'])->name('webhook-endpoints.roll-secret');
+                Route::delete('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'destroyEndpoint'])->name('webhook-endpoints.destroy');
+            });
+            Route::get('api-logs', [DeveloperController::class, 'logs'])->name('api-logs');
+
+            // SMS receipts and invoices (D-040).
+            Route::get('notifications', [NotificationController::class, 'show'])->name('notifications.show');
+            Route::put('notifications', [NotificationController::class, 'update'])->name('notifications.update');
+            Route::get('sms-messages', [NotificationController::class, 'messages'])->name('sms-messages.index');
+            Route::post('invoices/{invoice}/send-sms', [Collections\InvoiceController::class, 'sendSms'])->middleware('throttle:sms-send')->name('invoices.send-sms');
+            Route::post('payments/{payment}/send-receipt', [Collections\PaymentController::class, 'sendReceipt'])->middleware('throttle:sms-send')->name('payments.send-receipt');
+
+            // What NguzoPay charges this business (D-041).
+            Route::get('pricing', [PricingController::class, 'business'])->name('pricing');
+
             Route::get('reports/{report}/export', [Collections\ReportController::class, 'export'])
                 ->whereIn('report', array_keys(Collections\ReportController::REPORTS))->middleware('throttle:20,1')->name('reports.export');
         });
@@ -242,9 +279,20 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('payouts/{payout}/name-check', [Admin\PayoutController::class, 'nameCheck'])->middleware('throttle:20,1')->name('payouts.name-check');
                 Route::post('payouts/{payout}/send-azampay', [Admin\PayoutController::class, 'sendAzampay'])->middleware('throttle:20,1')->name('payouts.send-azampay');
                 Route::post('payouts/{payout}/check-azampay', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-azampay');
+                Route::post('payouts/{payout}/send/{rail}', [Admin\PayoutController::class, 'sendRail'])->whereIn('rail', ['azampay', 'snippe'])->middleware('throttle:20,1')->name('payouts.send-rail');
+                Route::post('payouts/{payout}/check-rail', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-rail');
             });
 
             Route::get('integrations', Admin\IntegrationController::class)->name('integrations');
+
+            // Rate cards (D-041): platform prices and per-business overrides.
+            Route::get('rate-cards', [PricingController::class, 'index'])->name('rate-cards.index');
+            Route::get('rate-cards/quote', [PricingController::class, 'quote'])->name('rate-cards.quote');
+            Route::middleware('two-factor')->group(function () {
+                Route::post('rate-cards', [PricingController::class, 'store'])->name('rate-cards.store');
+                Route::patch('rate-cards/{rateCard}', [PricingController::class, 'update'])->name('rate-cards.update');
+                Route::delete('rate-cards/{rateCard}', [PricingController::class, 'destroy'])->name('rate-cards.destroy');
+            });
 
             Route::get('staff', [Admin\StaffController::class, 'index'])->name('staff.index');
             Route::middleware('two-factor')->group(function () {

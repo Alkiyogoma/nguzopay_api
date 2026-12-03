@@ -22,11 +22,21 @@ use Throwable;
  * Java, Node and .NET samples use PKCS#1 v1.5; the Python and Go samples use OAEP,
  * which contradicts the text, so v1.5 it is. Azampay supplies the key and fields.
  */
-class AzampayDisbursement
+class AzampayDisbursement implements DisbursementRail
 {
     public const BANKS = ['tigo' => 'tigo', 'airtel' => 'airtel', 'azampesa' => 'azampesa'];
 
     public function __construct(private readonly AzampayProvider $azampay) {}
+
+    public function code(): string
+    {
+        return 'azampay';
+    }
+
+    public function label(): string
+    {
+        return 'Azampay';
+    }
 
     /** Null when Azampay can send this payout; otherwise why not. */
     public function cannotSend(Payout $payout): ?string

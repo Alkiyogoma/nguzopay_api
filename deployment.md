@@ -318,12 +318,13 @@ REDIS_DB=5                               # B6: own database numbers and prefix
 REDIS_CACHE_DB=6
 REDIS_PREFIX=nguzopay_
 
-MAIL_MAILER=smtp
-MAIL_HOST=...
-MAIL_PORT=587
-MAIL_USERNAME=...
-MAIL_PASSWORD=...
-MAIL_FROM_ADDRESS=no-reply@nguzo.co.tz
+MAIL_MAILER=smtp                         # Hostinger mailbox
+MAIL_HOST=smtp.hostinger.com
+MAIL_PORT=465
+MAIL_SCHEME=smtps                        # SSL/TLS on port 465
+MAIL_USERNAME=no-reply@nguzo.co.tz       # the full mailbox address
+MAIL_PASSWORD="..."                      # that mailbox's password, in double quotes
+MAIL_FROM_ADDRESS=no-reply@nguzo.co.tz   # must be the same mailbox (Hostinger rejects other senders)
 MAIL_FROM_NAME=NguzoPay
 
 SMS_DRIVER=darsms
@@ -335,7 +336,12 @@ VAULT_KEY_V1=base64:...                  # from above
 PAYMENTS_PROVIDERS=...                   # live providers only, never "mock"
 PAYMENTS_REQUIRE_ACTIVE_BUSINESS=true
 PAYMENTS_WEBHOOK_URL=https://dev.nguzo.co.tz
-SNIPPE_ACCEPT_LEGACY_SIGNATURE=false     # once Snippe sends timestamped signatures
+
+SNIPPE_API_KEY=snp_...                   # Snippe dashboard → Settings → API Keys (scopes in B17)
+SNIPPE_WEBHOOK_SECRET=whsec_...          # Snippe dashboard → Settings → Webhook Secret
+SNIPPE_FALLBACK_EMAIL=payments@nguzo.co.tz   # Snippe requires a payer email; used when none is known
+SNIPPE_ACCEPT_LEGACY_SIGNATURE=false     # Snippe signs "<timestamp>.<body>"; keep false
+SNIPPE_PAYOUTS_ENABLED=false             # true once payouts are tested (B17)
 
 CRDB_INSTITUTION_ID=...
 CRDB_ALLOWED_IPS=...                     # CRDB's source addresses, comma-separated
@@ -591,6 +597,107 @@ Owner, Admin and Finance must use two-step verification (they move money or hold
 verification email and SMS code. Check from outside: `https://www.ssllabs.com/ssltest/` for
 `dev.nguzo.co.tz` (target A or A+).
 
+### B16. Google and GitHub sign-in
+
+The portal always shows "Continue with Google" and "Continue with GitHub". Each works only once its
+keys are in `.env`; until then, clicking it fails. The browser goes straight to the API for these
+(`https://dev.nguzo.co.tz/api/v1/auth/oauth/<provider>/redirect`), the provider sends the user back to
+the API's callback, and the API returns them to `https://pay.nguzo.co.tz/auth/callback`.
+
+**Google** (`https://console.cloud.google.com`, signed in with a Nguzo company account):
+
+1. Create a project named `NguzoPay`.
+2. Google Auth Platform → **Branding**: app name `NguzoPay`, support email, home page
+   `https://pay.nguzo.co.tz`, privacy policy and terms URLs, authorised domain `nguzo.co.tz`.
+3. **Audience**: User type **External**, then **Publish app** (status "In production"). While it is
+   "Testing", only the test users you list can sign in.
+4. **Data access**: only `openid`, `email`, `profile` (no review needed for these).
+5. **Clients** → Create client → **Web application**, name `NguzoPay API`. Authorised redirect URI,
+   exactly: `https://dev.nguzo.co.tz/api/v1/auth/oauth/google/callback`
+6. Copy the client ID and client secret.
+
+**GitHub** (preferably under a GitHub organisation, so it is not tied to one person's account:
+organisation → Settings → Developer settings → **OAuth Apps** → New; or `https://github.com/settings/developers`):
+
+1. Application name `NguzoPay`, Homepage URL `https://pay.nguzo.co.tz`.
+2. Authorization callback URL, exactly: `https://dev.nguzo.co.tz/api/v1/auth/oauth/github/callback`
+3. Leave "Enable Device Flow" off. Register, then **Generate a new client secret**.
+4. Copy the client ID and client secret.
+
+**On the server** (and the same values in the standby's `.env`). Do not paste the secrets into chat:
+
+```bash
+nano /var/www/nguzopay_api/.env
+```
+
+```dotenv
+GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=...
+GITHUB_CLIENT_ID=...
+GITHUB_CLIENT_SECRET=...
+```
+
+```bash
+A=/var/www/nguzopay_api/artisan
+sudo -u nguzopay php $A optimize && systemctl reload php8.3-fpm && sudo -u nguzopay php $A horizon:terminate
+```
+
+**✔ Check:** on `https://pay.nguzo.co.tz/login`, "Continue with Google" and "Continue with GitHub"
+each end signed in to the portal.
+
+| Problem | Fix |
+|---|---|
+| Google: `Error 400: redirect_uri_mismatch` | The redirect URI in Google must be exactly `https://dev.nguzo.co.tz/api/v1/auth/oauth/google/callback` (https, no slash at the end), and `APP_URL` in `.env` must be `https://dev.nguzo.co.tz` |
+| Google: "Access blocked" / only test users can sign in | Publish the app (Audience → Publish app) |
+| GitHub: "The redirect_uri is not associated with this application" | Callback URL in the GitHub app must match exactly (step 2) |
+| Back on the portal's login page with an error message | Read the message; usually a wrong client secret, or the config was not refreshed (`optimize` above) |
+| Clicking the button gives a server error | The keys for that provider are empty in `.env` |
+
+### B17. Payment providers: dashboard settings and a live check
+
+Each provider must know where to send its callbacks. **Admin → Integrations** in the portal lists, for
+every provider, what is still missing in `.env` and the exact URLs below.
+
+| Provider | Set in the provider's dashboard | URL |
+|---|---|---|
+| Snippe collections | Webhook URL (also sent with every payment) | `https://dev.nguzo.co.tz/api/v1/webhooks/snippe` |
+| Snippe payouts | Sent with every payout; nothing to set | `https://dev.nguzo.co.tz/api/v1/webhooks/snippe-payouts` |
+| Azampay checkout | Callback URL | `https://dev.nguzo.co.tz/api/v1/webhooks/azampay` |
+| Azampay disbursements | Callback URL | `https://dev.nguzo.co.tz/api/v1/webhooks/azampay-disburse` |
+| Selcom | Sent with every order; nothing to set | `https://dev.nguzo.co.tz/api/v1/webhooks/selcom` |
+| Azampay Bill Pay | Name lookup, payment, status check | `https://dev.nguzo.co.tz/api/v1/billers/azampay/{name-lookup,payment,status-check}` |
+| CRDB, NMB | Given to the bank's integration team | see Admin → Integrations |
+
+**Snippe API key scopes.** Create one key for production with `collection:read`, `collection:create`
+and, for payouts, `disbursement:read` and `disbursement:create`. A key without a scope answers
+`403 insufficient_scope`. Payouts are paid from NguzoPay's Snippe balance (amount + Snippe's fee), so
+keep that balance topped up; Snippe pays Airtel Money, Mixx by Yas, HaloPesa and 40+ banks, not M-Pesa.
+
+**Live check.** For each mobile-money provider you switched on, run one real payment end to end. It
+creates an invoice, sends a push for half of it, waits for the payer, and checks the payment, the
+invoice balance, the ledger and the merchant webhook. Use a real business's merchant code and a phone
+you hold. It refuses to run in production without `--live` and then asks you to confirm, because
+real money moves: the TZS 1,000 lands in that business's balance like any other payment.
+
+```bash
+A=/var/www/nguzopay_api/artisan
+sudo -u nguzopay php $A nguzopay:sandbox:run 0001 --provider=snippe --phone=07XXXXXXXX --amount=1000 --live
+sudo -u nguzopay php $A nguzopay:sandbox:run 0001 --provider=azampay --phone=07XXXXXXXX --operator=airtel --amount=1000 --live
+```
+
+**✔ Check:** every line prints `PASS` and the command ends with exit code 0. Then, if you use Snippe
+payouts, set `SNIPPE_PAYOUTS_ENABLED=true`, refresh the config (as in B16), and send one small
+withdrawal (TZS 5,000 or more) from Admin → Transactions → Payouts → **Send via Snippe**. It must reach
+*Completed* within a few minutes.
+
+| Problem | Fix |
+|---|---|
+| `FAIL` on "request succeeded", status stays pending | The payer did not approve, or the callback never arrived: check the provider's webhook URL above and `tail` the API log. The command also asks the provider directly every 30 s. |
+| Snippe callbacks answer 401 | Wrong `SNIPPE_WEBHOOK_SECRET` (copy it again from Settings → Webhook Secret), or the server clock is off by more than 5 minutes (`timedatectl`). |
+| Snippe: `insufficient balance` on a payout | Top up the Snippe balance; the payout went back to *Requested* and can be sent again. |
+| Snippe: `validation_error` about the email | Set `SNIPPE_FALLBACK_EMAIL`. |
+| Merchant webhooks never arrive | Horizon must run the `webhooks` queue (`horizon:status`); see the delivery log in the merchant's Developer → Webhooks. |
+
 ---
 
 ## Part C. Backups (primary)
@@ -732,7 +839,8 @@ the bucket has the set and the daily check is green.
 - [ ] The other apps on the server still work.
 - [ ] SSL Labs grade A or A+ for `dev.nguzo.co.tz`.
 - [ ] Vercel portal points at `https://dev.nguzo.co.tz` (B12) and sign-in works.
-- [ ] Payment provider callback URLs in each provider's dashboard point to `https://dev.nguzo.co.tz/...`.
+- [ ] Payment provider callback URLs in each provider's dashboard point to `https://dev.nguzo.co.tz/...` (B17).
+- [ ] `nguzopay:sandbox:run` passes for every live mobile-money provider (B17); Admin → Integrations shows them ready.
 - [ ] Hourly and daily backups green in Healthchecks; restore test passed on the standby.
 - [ ] `APP_KEY`, `VAULT_KEY_V1`, database and Redis passwords and the age private key are in the
       offline escrow (DRP §7).
@@ -804,6 +912,8 @@ Record each release in the deployment log.
 | Sign-in answers 429 "Too many requests" for many merchants | The shared Vercel addresses hit Nginx's sign-in limit (B12 known limitation). |
 | Business logos do not show | `storage/app/public` ACL: run the `setfacl` lines in B4 again. |
 | SMS/OTP not arriving, payments stuck "pending" | Horizon is not running: `horizon:status`, `systemctl restart nguzopay-horizon`. |
+| Payouts sent via Azampay or Snippe stay "processing" | The scheduler is not running (`nguzopay:payouts:check-rails` every 5 minutes asks the provider). Run it once by hand: `sudo -u nguzopay php /var/www/nguzopay_api/artisan nguzopay:payouts:check-rails`. |
+| Snippe callbacks refused (401) | See B17. |
 | "Permission denied" on storage or logs | `chown -R nguzopay: /var/www/nguzopay_api/storage /var/www/nguzopay_api/bootstrap/cache`. Run artisan only as `sudo -u nguzopay`, never as root. |
 | CRDB says calls are refused (403) | Their source IP is missing from `/etc/nginx/snippets/nguzopay-allow-crdb.conf` **or** `CRDB_ALLOWED_IPS` in `.env`. Both lists must have it. |
 | Certificate expired | `certbot renew` and `systemctl list-timers | grep certbot` (primary only). |

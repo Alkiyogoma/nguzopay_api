@@ -7,10 +7,14 @@ use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Models\InvoiceBatch;
 use App\Domain\Business\Models\Business;
+use App\Domain\Developers\Webhooks\WebhookDispatcher;
+use App\Domain\Developers\Webhooks\WebhookPayloads;
 use App\Domain\Identity\Models\User;
+use App\Domain\Notifications\Services\SmsNotifier;
 use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class InvoiceService
 {
@@ -18,6 +22,8 @@ class InvoiceService
         private readonly AuditLogger $audit,
         private readonly AllocationService $allocations,
         private readonly ControlNumberService $controlNumbers,
+        private readonly WebhookDispatcher $webhooks,
+        private readonly SmsNotifier $sms,
     ) {}
 
     /**
@@ -103,7 +109,18 @@ class InvoiceService
             $this->audit->record('invoice.credit_applied', $invoice, ['amount' => $applied, 'automatic' => true], actor: $actor, business: $business);
         }
 
-        return $invoice->refresh();
+        $invoice->refresh();
+        try {
+            $this->webhooks->emit($business->id, 'invoice.created', WebhookPayloads::invoice($invoice));
+            // D-040: by SMS when asked, or when the business sends every invoice by SMS.
+            if (($data['send_sms'] ?? $business->sms_invoices) && $invoice->status->acceptsPayment()) {
+                $this->sms->invoiceIfPossible($invoice);
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return $invoice;
     }
 
     /**
