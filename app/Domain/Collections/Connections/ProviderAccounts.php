@@ -3,11 +3,13 @@
 namespace App\Domain\Collections\Connections;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Notifications\ProviderAccessChanged;
 use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Identity\Models\User;
 use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -121,6 +123,8 @@ class ProviderAccounts
                 'status' => $own ? $own->status : null,
                 'message' => $row?->blocked_at ? 'Switched off by NguzoPay: '.$row->blocked_reason : ($own?->status === 'failed' ? $own->test_message : null),
                 'blocked' => (bool) $row?->blocked_at,
+                'blocked_at' => $row?->blocked_at?->toIso8601String(),
+                'blocked_reason' => $row?->blocked_reason,
                 'tested_at' => $own?->tested_at?->toIso8601String(),
                 'payouts_enabled' => (bool) $own?->payouts_enabled,
                 'fields' => array_map(fn ($f) => $f + ['filled' => $own ? in_array($f['key'], $own->filledFields(), true) : false, 'value' => ! $f['secret'] && $own ? ($own->credentials[$f['key']] ?? null) : null], $meta['fields']),
@@ -204,14 +208,64 @@ class ProviderAccounts
         $row->tested_at = now();
     }
 
-    /** NGUZO operations switch a business's provider off (or back on). */
-    public function block(Business $business, string $code, ?string $reason, User $admin): ProviderConnection
+    /**
+     * NGUZO operations switch a provider off for one business (P1-1). New payments, control
+     * numbers and payouts through it are refused; money already received is untouched. The
+     * business's own choice is kept, so switching back on restores it.
+     */
+    public function block(Business $business, string $code, string $reason, User $admin): ProviderConnection
     {
-        $row = ProviderConnection::firstOrNew(['business_id' => $business->id, 'provider' => $code], ['mode' => ProviderConnection::PLATFORM]);
-        $row->forceFill(['blocked_at' => $reason ? now() : null, 'blocked_reason' => $reason ? mb_substr($reason, 0, 255) : null, 'updated_by' => $admin->id])->save();
-        $this->audit->record($reason ? 'provider.blocked' : 'provider.unblocked', $business, array_filter(['provider' => $code, 'reason' => $reason]), actor: $admin);
+        $row = DB::transaction(function () use ($business, $code, $reason, $admin) {
+            $row = ProviderConnection::where('business_id', $business->id)->where('provider', $code)->lockForUpdate()->first()
+                ?? new ProviderConnection(['business_id' => $business->id, 'provider' => $code, 'mode' => ProviderConnection::PLATFORM, 'enabled' => true]);
+            if ($row->blocked_at) {
+                throw ValidationException::withMessages(['provider' => 'This provider is already switched off for this business.']);
+            }
+            if (! $row->exists) {
+                $row->id = $row->newUniqueId();
+            }
+
+            $row->forceFill(['blocked_at' => now(), 'blocked_reason' => mb_substr(trim($reason), 0, 255), 'blocked_by' => $admin->id, 'updated_by' => $admin->id])->save();
+            $this->audit->record('provider.blocked', $business, ['provider' => $code, 'reason' => $row->blocked_reason], actor: $admin);
+
+            return $row;
+        });
+
+        $this->notifyBusiness($business, new ProviderAccessChanged($business->id, $code, true, $row->blocked_reason));
 
         return $row;
+    }
+
+    /** Switch a provider back on for a business. The note is kept in the audit log. */
+    public function unblock(Business $business, string $code, ?string $note, User $admin): ProviderConnection
+    {
+        $row = DB::transaction(function () use ($business, $code, $note, $admin) {
+            $row = ProviderConnection::where('business_id', $business->id)->where('provider', $code)->lockForUpdate()->first();
+            if (! $row?->blocked_at) {
+                throw ValidationException::withMessages(['provider' => 'This provider is not switched off for this business.']);
+            }
+
+            $was = ['reason' => $row->blocked_reason, 'since' => $row->blocked_at->toIso8601String()];
+            $row->forceFill(['blocked_at' => null, 'blocked_reason' => null, 'blocked_by' => null, 'updated_by' => $admin->id])->save();
+            $this->audit->record('provider.unblocked', $business, array_filter(['provider' => $code, 'note' => $note ? mb_substr(trim($note), 0, 255) : null, 'was_reason' => $was['reason'], 'blocked_since' => $was['since']]), actor: $admin);
+
+            return $row;
+        });
+
+        $this->notifyBusiness($business, new ProviderAccessChanged($business->id, $code, false));
+
+        return $row;
+    }
+
+    /** Email the owner and the business's own address (once if they are the same). */
+    private function notifyBusiness(Business $business, ProviderAccessChanged $notification): void
+    {
+        $business->loadMissing('owner.user');
+        $owner = $business->owner?->user;
+        $owner?->notify($notification);
+        if ($business->email && strcasecmp($business->email, (string) $owner?->email) !== 0) {
+            Notification::route('mail', $business->email)->notify($notification);
+        }
     }
 
     public function webhookUrl(ProviderConnection $row, ?string $path = null): string

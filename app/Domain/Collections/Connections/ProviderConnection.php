@@ -3,6 +3,7 @@
 namespace App\Domain\Collections\Connections;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Identity\Models\User;
 use App\Domain\Platform\Vault\VaultEncrypted;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
@@ -40,6 +41,12 @@ class ProviderConnection extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    /** The NGUZO admin who switched it off (P1-1). */
+    public function blocker(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'blocked_by');
     }
 
     public function isOwn(): bool

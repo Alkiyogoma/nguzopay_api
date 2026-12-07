@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api\V1\Collections;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
+use App\Domain\Collections\Models\Settlement;
 use App\Domain\Collections\Reports\PaymentsReport;
 use App\Domain\Collections\Reports\SettlementsReport;
 use App\Domain\Collections\Services\CollectionsSummary;
 use App\Domain\Collections\Services\ManualPaymentService;
+use App\Domain\Collections\Services\SettlementDetail;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Ledger\Services\Ledger;
 use App\Domain\Notifications\Services\SmsNotifier;
@@ -74,6 +76,15 @@ class PaymentController extends Controller
 
         return SettlementResource::collection((clone $query)->paginate(min(100, (int) $request->query('per_page', 30))))
             ->additional(['summary' => $report->summary($query, $business)]);
+    }
+
+    /** One settlement with its payments by provider, payout and history (P1-2). */
+    public function settlement(Request $request, Business $business, Settlement $settlement, SettlementDetail $detail): JsonResponse
+    {
+        $this->authorize('viewPayments', $business);
+        abort_unless($settlement->business_id === $business->id, 404);
+
+        return response()->json($detail->build($settlement, $request));
     }
 
     /** Home dashboard: chart series and stat cards. */

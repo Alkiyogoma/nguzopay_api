@@ -4,6 +4,7 @@ namespace App\Domain\Collections\Reports;
 
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Models\Payment;
+use App\Domain\Collections\Models\Settlement;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
@@ -41,6 +42,7 @@ class PaymentsReport extends Report
             'provider' => ['nullable', Rule::in(array_keys(self::PROVIDERS))],
             'customer_id' => ['nullable', 'string'],
             'group_id' => ['nullable', 'string'],
+            'settlement_id' => ['nullable', 'string', 'max:26'],
         ];
     }
 
@@ -63,6 +65,9 @@ class PaymentsReport extends Report
         if (! empty($f['customer_id'])) {
             $query->where('customer_id', $f['customer_id']);
         }
+        if (! empty($f['settlement_id'])) {
+            $query->where('payments.settlement_id', $f['settlement_id']);
+        }
         GroupFilter::apply($query, $f);
         if (! empty($f['q'])) {
             $like = self::like($f['q']);
@@ -79,6 +84,7 @@ class PaymentsReport extends Report
             isset($f['status']) ? 'Status: '.($f['status'] === 'voided' ? 'Voided' : 'Received') : null,
             GroupFilter::label($f),
             isset($f['provider']) ? 'Provider: '.self::PROVIDERS[$f['provider']] : null,
+            isset($f['settlement_id']) ? 'Settlement of '.(Settlement::find($f['settlement_id'])?->settlement_date?->format('j M Y') ?? '—') : null,
         ]));
     }
 

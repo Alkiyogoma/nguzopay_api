@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Admin;
 
 use App\Domain\Collections\Models\BillerCall;
+use App\Domain\Collections\Models\Settlement;
 use App\Domain\Collections\Reports\Admin\AdminPaymentsReport;
 use App\Domain\Collections\Reports\Admin\AdminPayoutsReport;
 use App\Domain\Collections\Reports\Admin\AdminRequestsReport;
@@ -10,6 +11,7 @@ use App\Domain\Collections\Reports\Admin\AdminSettlementsReport;
 use App\Domain\Collections\Reports\Admin\BankCallsReport;
 use App\Domain\Collections\Reports\Admin\BusinessesReport;
 use App\Domain\Collections\Reports\Report;
+use App\Domain\Collections\Services\SettlementDetail;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Http\Controllers\Api\V1\Collections\ReportController;
 use App\Http\Resources\PaymentIntentResource;
@@ -46,6 +48,12 @@ class TransactionController extends ReportController
     public function settlements(Request $request, AdminSettlementsReport $report): AnonymousResourceCollection
     {
         return $this->list($request, $report, fn ($page) => SettlementResource::collection($page));
+    }
+
+    /** One settlement opened (P1-2). */
+    public function settlement(Request $request, Settlement $settlement, SettlementDetail $detail): JsonResponse
+    {
+        return response()->json($detail->build($settlement, $request));
     }
 
     public function payouts(Request $request, AdminPayoutsReport $report): AnonymousResourceCollection

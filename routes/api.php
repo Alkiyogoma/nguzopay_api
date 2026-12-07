@@ -205,6 +205,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('payments/{payment}', [Collections\PaymentController::class, 'show'])->name('payments.show');
             Route::post('payments/{payment}/void', [Collections\PaymentController::class, 'void'])->name('payments.void');
             Route::get('settlements', [Collections\PaymentController::class, 'settlements'])->name('settlements.index');
+            Route::get('settlements/{settlement}', [Collections\PaymentController::class, 'settlement'])->name('settlements.show');
             Route::get('balance', [Collections\PaymentController::class, 'balance'])->name('balance');
             Route::get('summary', [Collections\PaymentController::class, 'summary'])->name('summary');
             Route::get('overview', Collections\OverviewController::class)->name('overview');
@@ -277,6 +278,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('payments', 'payments')->name('payments');
                 Route::get('payment-intents', 'requests')->name('payment-intents');
                 Route::get('settlements', 'settlements')->name('settlements');
+                Route::get('settlements/{settlement}', 'settlement')->name('settlements.show');
                 Route::get('bank-calls', 'bankCalls')->name('bank-calls');
                 Route::get('payouts', 'payouts')->name('payouts');
                 Route::get('reports/{report}/export', 'exportAdmin')->middleware('throttle:20,1')->name('reports.export');
@@ -295,6 +297,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             });
 
             Route::get('integrations', Admin\IntegrationController::class)->name('integrations');
+            Route::get('provider-blocks', [Admin\ProviderAdminController::class, 'blocks'])->name('provider-blocks');
 
             // Rate cards (D-041): platform prices and per-business overrides.
             Route::get('rate-cards', [PricingController::class, 'index'])->name('rate-cards.index');
@@ -328,6 +331,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                         Route::patch('sender-ids/{senderId}', 'senderIdStatus')->name('sender-ids.status');
                         Route::put('pricing', [Admin\BusinessManagementController::class, 'updatePricing'])->name('pricing');
                         Route::post('providers/{provider}/block', [Admin\ProviderAdminController::class, 'block'])->name('providers.block');
+                        Route::post('providers/{provider}/unblock', [Admin\ProviderAdminController::class, 'unblock'])->name('providers.unblock');
                     });
                 });
 
