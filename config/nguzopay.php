@@ -266,6 +266,11 @@ return [
     ],
 
     // T+0 sweep (D-016): payments up to the daily cut-off settle the same day.
+    // Exception desk (P2-1, D-049): open suspense items older than this are emailed to NGUZO admins daily.
+    'suspense' => [
+        'alert_days' => (int) env('SUSPENSE_ALERT_DAYS', 2),
+    ],
+
     'settlement' => [
         'cutoff' => env('SETTLEMENT_CUTOFF', '15:00'),
         'timezone' => env('SETTLEMENT_TIMEZONE', 'Africa/Dar_es_Salaam'),

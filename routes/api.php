@@ -296,6 +296,24 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('payouts/{payout}/check-rail', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-rail');
             });
 
+            // Exception desk (P2-1, D-049): suspense items, maker-checker on money actions.
+            Route::controller(Admin\SuspenseController::class)->prefix('suspense')->name('suspense.')->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('lookup', 'lookup')->name('lookup');
+                Route::get('events', 'events')->name('events');
+                Route::get('{suspenseItem}', 'show')->name('show');
+                Route::post('{suspenseItem}/notes', 'note')->name('note');
+                Route::middleware('two-factor')->group(function () {
+                    Route::post('/', 'store')->name('store');
+                    Route::post('{suspenseItem}/propose', 'propose')->name('propose');
+                    Route::post('{suspenseItem}/approve', 'approve')->name('approve');
+                    Route::post('{suspenseItem}/reject', 'reject')->name('reject');
+                    Route::post('{suspenseItem}/withdraw', 'withdraw')->name('withdraw');
+                    Route::post('{suspenseItem}/refunded', 'refunded')->name('refunded');
+                    Route::post('{suspenseItem}/dismiss', 'dismiss')->name('dismiss');
+                });
+            });
+
             Route::get('integrations', Admin\IntegrationController::class)->name('integrations');
             Route::get('provider-blocks', [Admin\ProviderAdminController::class, 'blocks'])->name('provider-blocks');
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Collections\Models\InboundEvent;
+use App\Domain\Collections\Services\SuspenseDesk;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
 use App\Http\Controllers\Controller;
@@ -50,7 +51,10 @@ class DisbursementCallbackController extends Controller
 
         $payout = $reference !== '' ? Payout::where('reference', $reference)->where('rail', 'azampay')->first() : null;
         if (! $payout) {
-            $event->forceFill(['status' => 'unmatched', 'error' => 'No Azampay payout has this reference.', 'processed_at' => now()])->save();
+            $item = app(SuspenseDesk::class)->capture('payout_unmatched', $event->provider, 'Payout callback for a payout NguzoPay cannot find.', [
+                'provider_reference' => $pgReference ?: $reference,
+            ], $event);
+            $event->forceFill(['status' => 'unmatched', 'error' => "No Azampay payout has this reference ({$item->reference}).", 'processed_at' => now()])->save();
 
             return response()->json(['status' => 'unmatched']);
         }

@@ -10,6 +10,7 @@ use App\Domain\Collections\Reports\Admin\AdminRequestsReport;
 use App\Domain\Collections\Reports\Admin\AdminSettlementsReport;
 use App\Domain\Collections\Reports\Admin\BankCallsReport;
 use App\Domain\Collections\Reports\Admin\BusinessesReport;
+use App\Domain\Collections\Reports\Admin\SuspenseReport;
 use App\Domain\Collections\Reports\Report;
 use App\Domain\Collections\Services\SettlementDetail;
 use App\Domain\Platform\Services\AuditLogger;
@@ -33,6 +34,7 @@ class TransactionController extends ReportController
         'settlements' => AdminSettlementsReport::class,
         'bank-calls' => BankCallsReport::class,
         'payouts' => AdminPayoutsReport::class,
+        'suspense' => SuspenseReport::class,
     ];
 
     public function payments(Request $request, AdminPaymentsReport $report): AnonymousResourceCollection

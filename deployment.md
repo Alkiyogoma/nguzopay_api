@@ -515,6 +515,11 @@ sed -i '/nguzopay-backup/ s/^/# /' /etc/cron.d/nguzopay
 **✔ Check:** two minutes later, `tail -n 5 /var/www/nguzopay_api/storage/logs/laravel-$(date +%F).log`
 shows no scheduler errors.
 
+**Exception desk (D-049).** The scheduler also runs `nguzopay:suspense:remind` daily at 08:30 EAT: it
+emails every platform admin the suspense items open longer than `SUSPENSE_ALERT_DAYS` days (default 2,
+set it in `.env` to change). Admin email addresses must be real for this to reach anyone. Migration
+`2026_12_07_000200_create_suspense_items` comes with the release (`nguzopay-deploy` runs it).
+
 ### B14. Smoke test, database, email and SMS
 
 ```bash
