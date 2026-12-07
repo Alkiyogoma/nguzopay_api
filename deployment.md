@@ -296,6 +296,7 @@ APP_URL=https://dev.nguzo.co.tz
 FRONTEND_URL=https://pay.nguzo.co.tz
 CORS_ALLOWED_ORIGINS=https://pay.nguzo.co.tz
 TRUSTED_PROXIES=127.0.0.1,::1
+PORTAL_PROXY_SECRET=...                  # openssl rand -hex 32; also used in B9 (Nginx) and B12 (Vercel)
 BCRYPT_ROUNDS=12
 
 LOG_CHANNEL=stack
@@ -407,8 +408,21 @@ If `nginx -t` fails, nothing has changed yet in the running Nginx, but fix it or
 (`rm /etc/nginx/sites-enabled/nguzopay-api.conf`) straight away: a failing config stops Nginx, and with
 it every app's site, at the next restart or reboot.
 
-The NguzoPay config defines rate-limit zones `np_auth` and `np_api`. If `nginx -t` says a zone is
-duplicated, another site uses the same name: ask before renaming.
+The NguzoPay config defines rate-limit zones `np_signin` and `np_requests` and the maps `$np_from_portal`
+and `$np_client`. If `nginx -t` says one is duplicated, another site uses the same name: ask before renaming.
+
+Portal secret (D-046): the portal on Vercel sends the browser's IP with a shared secret, and Nginx counts
+rate limits by that IP only when the secret matches. Use the `PORTAL_PROXY_SECRET` from `.env` (B8):
+
+```bash
+PORTAL_SECRET=$(grep '^PORTAL_PROXY_SECRET=' /var/www/nguzopay_api/.env | cut -d= -f2)
+test ${#PORTAL_SECRET} -ge 32 && echo ok                          # must print ok
+printf '"%s" 1;\n' "$PORTAL_SECRET" > /etc/nginx/snippets/nguzopay-portal-secret.conf
+chmod 600 /etc/nginx/snippets/nguzopay-portal-secret.conf
+```
+
+Nginx reads the file as root, so `600` is enough. The file is not in git, and `cp deploy/nginx/snippets/*.conf`
+never overwrites it. Without it, Nginx counts every portal user as Vercel's address (the old behaviour).
 
 Bank allow-lists: add CRDB's (and NMB's) source addresses **above** the `deny all;` line:
 
@@ -468,18 +482,25 @@ Environment Variables (Production), set:
 | `API_URL` | `https://dev.nguzo.co.tz` |
 | `NEXT_PUBLIC_API_URL` | `https://dev.nguzo.co.tz` |
 | `PORTAL_PROXY_HOPS` | `1` |
+| `PORTAL_PROXY_SECRET` | the same value as in the API `.env` (B8); mark it **Sensitive** |
 
 Then redeploy the portal in Vercel (`NEXT_PUBLIC_API_URL` is built in, so a redeploy is required).
 
 On the API side, `.env` (B8) must have `FRONTEND_URL` and `CORS_ALLOWED_ORIGINS` set to
-`https://pay.nguzo.co.tz` exactly.
-
-> **Known limitation:** the API sees Vercel's server addresses, not the merchants' own IPs. All
-> portal sign-ins therefore share Nginx's sign-in rate limit (10 per minute per address), and audit
-> logs show Vercel's IPs. Fine for testing; to be fixed before many merchants use it (see
-> `docs/04-deployment/deploy-ubuntu-24.md` follow-ups).
+`https://pay.nguzo.co.tz` exactly. `PORTAL_PROXY_SECRET` must be the same in `.env`, Vercel and the
+Nginx snippet (B9). The three must match: a
+mismatch is not an error, the API just sees Vercel's addresses again.
 
 **✔ Check:** `https://pay.nguzo.co.tz/login` loads, and signing in works (the portal reaches the API).
+Then sign in from your own phone and confirm the API sees your address, not Vercel's:
+
+```bash
+sudo -u nguzopay php /var/www/nguzopay_api/artisan tinker --execute \
+  'echo App\Domain\Platform\Models\AuditLog::latest("id")->value("ip_address"), PHP_EOL;'
+```
+
+It must print your phone's public IP (compare with a "what is my IP" site), not one of Vercel's
+server addresses.
 
 ### B13. Scheduler (cron)
 
@@ -927,7 +948,7 @@ Record each release in the deployment log.
 | `https://dev.nguzo.co.tz` gives 502 | PHP-FPM or the socket: `systemctl status php8.3-fpm`, `ls /run/php/nguzopay.sock`, `tail /var/log/php8.3-fpm-nguzopay.log`. |
 | 403 on everything for the API | Nginx cannot read `public/`: run the `setfacl` lines in B4 again. |
 | Portal loads but sign-in fails / "NguzoPay API is not reachable" | In Vercel, `API_URL` must be `https://dev.nguzo.co.tz` (redeploy after changing it); `curl -s https://dev.nguzo.co.tz/up` must answer 200. `CORS_ALLOWED_ORIGINS` in `.env` must equal `https://pay.nguzo.co.tz` exactly. |
-| Sign-in answers 429 "Too many requests" for many merchants | The shared Vercel addresses hit Nginx's sign-in limit (B12 known limitation). |
+| Sign-in answers 429 "Too many requests" for many merchants, or audit logs show Vercel IPs | The portal secret doesn't match: `PORTAL_PROXY_SECRET` must be the same in Vercel (then redeploy the portal), the API `.env` (then deploy or `config:cache`) and `/etc/nginx/snippets/nguzopay-portal-secret.conf` (then `nginx -t && systemctl reload nginx`). |
 | Business logos do not show | `storage/app/public` ACL: run the `setfacl` lines in B4 again. |
 | SMS/OTP not arriving, payments stuck "pending" | Horizon is not running: `horizon:status`, `systemctl restart nguzopay-horizon`. |
 | Payouts sent via Azampay or Snippe stay "processing" | The scheduler is not running (`nguzopay:payouts:check-rails` every 5 minutes asks the provider). Run it once by hand: `sudo -u nguzopay php /var/www/nguzopay_api/artisan nguzopay:payouts:check-rails`. |

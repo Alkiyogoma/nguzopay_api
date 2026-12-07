@@ -9,6 +9,7 @@ use App\Http\Middleware\EnsureTwoFactorEnabled;
 use App\Http\Middleware\LogApiRequest;
 use App\Http\Middleware\LogBillerCall;
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\TrustPortalClientIp;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -36,6 +37,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'api.log' => LogApiRequest::class,
         ]);
         $middleware->append(SecurityHeaders::class);
+        // The portal on Vercel sends the browser's IP with a shared secret (D-046). Runs first.
+        $middleware->prepend(TrustPortalClientIp::class);
         // The Next.js portal proxies API calls and forwards the client IP, so
         // rate limits and audit logs see the real user, not the proxy.
         $middleware->trustProxies(at: array_filter(explode(',', (string) env('TRUSTED_PROXIES', '127.0.0.1,::1'))));

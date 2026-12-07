@@ -8,6 +8,15 @@ return [
     */
     'frontend_url' => rtrim(env('FRONTEND_URL', 'http://localhost:3000'), '/'),
 
+    /*
+    | Shared secret the portal sends with the browser's IP (X-NguzoPay-Client-IP) when it can't be
+    | listed in TRUSTED_PROXIES, e.g. on Vercel (D-046). Empty = the header is ignored.
+    | Must equal PORTAL_PROXY_SECRET in the portal and the value in Nginx's portal-secret snippet.
+    */
+    'portal' => [
+        'proxy_secret' => (string) env('PORTAL_PROXY_SECRET', ''),
+    ],
+
     'auth' => [
         // Lifetime of a portal API token, in minutes (Sanctum expiration).
         'token_ttl_minutes' => (int) env('AUTH_TOKEN_TTL_MINUTES', 60 * 24 * 7),
