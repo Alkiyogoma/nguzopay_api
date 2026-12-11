@@ -39,6 +39,9 @@ class ProviderController extends Controller
             'data' => $rows,
             'example_amount' => $example,
             'own_payout_fee' => (int) config('nguzopay.payouts.own_fee_fixed'),
+            // What a payment request can be sent with, and the one used when none is chosen.
+            'mobile_money' => $this->accounts->mobileMoney($business),
+            'default_mobile_money' => $this->accounts->defaultFor($business),
             'can_edit' => request()->user()->can('update', $business),
         ]);
     }

@@ -114,5 +114,11 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinutes(10, 3)->by('phone:'.preg_replace('/\D/', '', (string) $request->input('phone'))),
             Limit::perHour(10)->by('ip:'.$request->ip()),
         ]);
+
+        // Resending a two-step code: 3 per 10 min per sign-in attempt, 10/hour per IP.
+        RateLimiter::for('two-factor-resend', fn (Request $request) => [
+            Limit::perMinutes(10, 3)->by('challenge:'.hash('sha256', (string) $request->input('challenge'))),
+            Limit::perHour(10)->by('ip:'.$request->ip()),
+        ]);
     }
 }

@@ -56,6 +56,27 @@ class SessionIssuer
         return $this->issue($user, $method, $deviceName);
     }
 
+    /**
+     * Send a fresh SMS code for a pending challenge. The new code cancels the earlier one;
+     * the challenge itself (and its expiry) stays the same.
+     *
+     * @return array{phone_hint: string}
+     */
+    public function resendTwoFactor(string $challenge, ?string $ip = null): array
+    {
+        $pending = Cache::get($this->challengeKey($challenge));
+        $user = $pending ? User::find($pending['user_id']) : null;
+
+        if (! $user || ! $user->hasVerifiedPhone()) {
+            throw ValidationException::withMessages(['challenge' => 'This sign-in attempt has expired. Sign in again.']);
+        }
+
+        $this->otp->send($user->phone, OtpPurpose::TwoFactor, $user, $ip);
+        $this->audit->record('auth.two_factor_resent', $user, ['method' => $pending['method']], actor: $user);
+
+        return ['phone_hint' => PhoneNumber::mask($user->phone)];
+    }
+
     /** @return array{token: string, expires_at: string, user: User} */
     public function completeTwoFactor(string $challenge, string $code): array
     {

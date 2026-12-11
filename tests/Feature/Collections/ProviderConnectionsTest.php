@@ -76,6 +76,21 @@ class ProviderConnectionsTest extends CollectionsTestCase
         $this->putJson($this->url('providers/selcom'), ['mode' => 'platform'])->assertUnprocessable()->assertJsonValidationErrors('mode');
     }
 
+    public function test_the_provider_list_shows_what_a_payment_request_can_use(): void
+    {
+        $this->getJson($this->url('providers'))->assertOk()
+            ->assertJsonPath('mobile_money', ['snippe', 'azampay', 'mock'])
+            ->assertJsonPath('default_mobile_money', config('nguzopay.payments.default_provider'));
+
+        $this->putJson($this->url('providers/azampay'), ['mode' => 'off'])->assertOk();
+        $this->getJson($this->url('providers'))->assertJsonPath('mobile_money', ['snippe', 'mock']);
+
+        // A provider the business switched off can't be chosen for a payment request, nor for a retry.
+        $customer = $this->customer();
+        $this->requestPayment(['customer_id' => $customer['id'], 'amount' => 5_000, 'provider' => 'azampay'])
+            ->assertUnprocessable()->assertJsonValidationErrors(['provider' => 'not switched on for this business']);
+    }
+
     public function test_own_keys_need_the_password_are_tested_and_never_shown_back(): void
     {
         $this->putJson($this->url('providers/snippe'), ['mode' => 'own', 'credentials' => ['api_key' => self::OWN_KEY, 'webhook_secret' => self::OWN_SECRET]])

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Collections;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\PaymentIntent;
 use App\Domain\Collections\Providers\MockProvider;
@@ -20,7 +21,11 @@ use Illuminate\Validation\ValidationException;
 
 class PaymentIntentController extends Controller
 {
-    public function __construct(private readonly PaymentIntentService $intents, private readonly ProviderRegistry $providers) {}
+    public function __construct(
+        private readonly PaymentIntentService $intents,
+        private readonly ProviderRegistry $providers,
+        private readonly ProviderAccounts $accounts,
+    ) {}
 
     public function index(Request $request, Business $business, RequestsReport $report): AnonymousResourceCollection
     {
@@ -40,11 +45,12 @@ class PaymentIntentController extends Controller
             'customer_id' => ['nullable', 'string'],
             'amount' => ['required', 'integer', 'min:1'],
             'operator' => ['nullable', Rule::enum(MobileOperator::class)],
-            'provider' => ['nullable', 'string', Rule::in($this->providers->enabled())],
+            // Any mobile-money provider switched on for this business, on NguzoPay's or its own account (D-043).
+            'provider' => ['nullable', 'string', Rule::in($this->accounts->mobileMoney($business))],
             'description' => ['nullable', 'string', 'max:255'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
             'metadata' => ['nullable', 'array'],
-        ]);
+        ], ['provider.in' => 'That payment provider is not switched on for this business.']);
         $data['phone'] = $this->phone($request);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
 
@@ -93,7 +99,7 @@ class PaymentIntentController extends Controller
     public function retry(Request $request, Business $business, PaymentIntent $paymentIntent): PaymentIntentResource
     {
         $this->authorize('collect', $business);
-        $data = $request->validate(['provider' => ['nullable', 'string', Rule::in($this->providers->enabled())]]);
+        $data = $request->validate(['provider' => ['nullable', 'string', Rule::in($this->accounts->mobileMoney($business))]], ['provider.in' => 'That payment provider is not switched on for this business.']);
 
         return new PaymentIntentResource($this->intents->retry($paymentIntent, $data['provider'] ?? null, $request->user())->load('attempts'));
     }

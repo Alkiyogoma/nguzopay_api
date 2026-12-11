@@ -164,4 +164,45 @@ class PasswordAuthTest extends TestCase
 
         $this->assertSame(1, $user->tokens()->count());
     }
+
+    public function test_two_factor_code_can_be_resent(): void
+    {
+        $user = User::factory()->withPhone('255712000222')->create(['email' => 'ops@example.com', 'two_factor_enabled' => true]);
+
+        $challenge = $this->postJson('/api/v1/auth/login', ['email' => 'ops@example.com', 'password' => 'password123'])
+            ->assertStatus(202)->json('challenge');
+        $first = $this->lastOtp('255712000222');
+
+        $this->postJson('/api/v1/auth/two-factor/resend', ['challenge' => $challenge])
+            ->assertOk()->assertJsonStructure(['phone_hint', 'expires_in']);
+        $second = $this->lastOtp('255712000222');
+
+        $this->assertNotNull($second);
+        $this->assertTrue(AuditLog::where('action', 'auth.two_factor_resent')->where('user_id', $user->id)->exists());
+
+        // The new code cancels the old one (unless they happen to be equal).
+        if ($first !== $second) {
+            $this->postJson('/api/v1/auth/two-factor', ['challenge' => $challenge, 'code' => $first])->assertUnprocessable();
+        }
+        $this->postJson('/api/v1/auth/two-factor', ['challenge' => $challenge, 'code' => $second])
+            ->assertOk()->assertJsonStructure(['token']);
+
+        // Once used, the challenge cannot be resent.
+        $this->postJson('/api/v1/auth/two-factor/resend', ['challenge' => $challenge])
+            ->assertUnprocessable()->assertJsonValidationErrors('challenge');
+    }
+
+    public function test_two_factor_resend_is_rate_limited_and_rejects_unknown_challenges(): void
+    {
+        $this->postJson('/api/v1/auth/two-factor/resend', ['challenge' => 'nope'])
+            ->assertUnprocessable()->assertJsonValidationErrors('challenge');
+
+        User::factory()->withPhone('255712000333')->create(['email' => 'rl@example.com', 'two_factor_enabled' => true]);
+        $challenge = $this->postJson('/api/v1/auth/login', ['email' => 'rl@example.com', 'password' => 'password123'])->json('challenge');
+
+        foreach (range(1, 3) as $i) {
+            $this->postJson('/api/v1/auth/two-factor/resend', ['challenge' => $challenge])->assertOk();
+        }
+        $this->postJson('/api/v1/auth/two-factor/resend', ['challenge' => $challenge])->assertStatus(429);
+    }
 }

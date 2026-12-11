@@ -71,6 +71,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::post('otp/request', [OtpAuthController::class, 'request'])->middleware('throttle:otp')->name('otp.request');
+        Route::post('two-factor/resend', [OtpAuthController::class, 'resendTwoFactor'])->middleware('throttle:two-factor-resend')->name('two-factor.resend');
 
         Route::get('oauth/{provider}/redirect', [SocialAuthController::class, 'redirect'])
             ->whereIn('provider', ['google', 'github'])->name('oauth.redirect');

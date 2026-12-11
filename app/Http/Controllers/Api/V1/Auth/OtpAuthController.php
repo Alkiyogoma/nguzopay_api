@@ -80,4 +80,15 @@ class OtpAuthController extends Controller
 
         return $this->sessionResponse($this->sessions->completeTwoFactor($data['challenge'], $data['code']));
     }
+
+    public function resendTwoFactor(Request $request): JsonResponse
+    {
+        $data = $request->validate(['challenge' => ['required', 'string', 'max:100']]);
+
+        return response()->json([
+            'message' => 'A new code is on its way.',
+            ...$this->sessions->resendTwoFactor($data['challenge'], $request->ip()),
+            'expires_in' => (int) config('nguzopay.otp.ttl_minutes') * 60,
+        ]);
+    }
 }
