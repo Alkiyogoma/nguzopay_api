@@ -38,6 +38,11 @@ class SecurityCheck
             ['Password hashing cost ≥ 12', (int) config('hashing.bcrypt.rounds', 12) >= 12, 'Set BCRYPT_ROUNDS=12 or more.'],
         ];
 
+        $portalSecret = (string) config('nguzopay.portal.proxy_secret');
+        if ($portalSecret !== '') {
+            $checks[] = ['Portal proxy secret is long enough', strlen($portalSecret) >= 32, 'PORTAL_PROXY_SECRET lets the caller choose its IP: use at least 32 random characters (openssl rand -hex 32).'];
+        }
+
         if (in_array('snippe', $providers, true)) {
             $checks[] = ['Snippe webhook secret is set', filled(config($p.'snippe.webhook_secret')), 'Set SNIPPE_WEBHOOK_SECRET (Snippe dashboard → Settings → Webhook Secret); without it every Snippe callback is refused.'];
         }

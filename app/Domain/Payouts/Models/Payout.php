@@ -48,6 +48,11 @@ class Payout extends Model
         return $this->belongsTo(ProviderConnection::class, 'provider_connection_id');
     }
 
+    public function beneficiary(): BelongsTo
+    {
+        return $this->belongsTo(Beneficiary::class);
+    }
+
     public function settlement(): BelongsTo
     {
         return $this->belongsTo(Settlement::class);

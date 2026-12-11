@@ -21,13 +21,25 @@ class PaymentProcessor
     public function __construct(
         private readonly PaymentRecorder $recorder,
         private readonly AuditLogger $audit,
+        private readonly SuspenseDesk $suspense,
     ) {}
 
     public function handle(InboundEvent $event, ProviderNotification $n): void
     {
         // A reversal after completion needs a person (refunds and chargebacks are not automated yet).
         if (str_ends_with((string) $n->eventType, 'reversed')) {
-            $this->finish($event, 'needs_review', 'The provider reversed this payment.');
+            $attempt = $this->findAttempt($event, $n);
+            $payment = $attempt ? Payment::where('payment_attempt_id', $attempt->id)->first() : null;
+            $item = $this->suspense->capture('reversal', $event->provider, $payment
+                ? "The provider reversed payment {$payment->receipt_number}."
+                : 'The provider reversed a payment NguzoPay cannot find.', [
+                    'amount' => $n->amount ?? $payment?->amount,
+                    'provider_reference' => $n->providerReference,
+                    'payer_phone' => $n->payerPhone ?? $payment?->payer_phone,
+                    'business_id' => $payment?->business_id,
+                    'payment_id' => $payment?->id,
+                ], $event);
+            $this->finish($event, 'needs_review', "The provider reversed this payment ({$item->reference}).");
 
             return;
         }
@@ -39,15 +51,27 @@ class PaymentProcessor
         }
 
         if ($n->currency !== null && strtoupper($n->currency) !== 'TZS') {
-            $this->finish($event, 'needs_review', "Unexpected currency {$n->currency}.");
+            $item = $this->suspense->capture('currency', $event->provider, "Payment in {$n->currency}, not TZS.", [
+                'amount' => $n->amount, 'currency' => $n->currency, 'provider_reference' => $n->providerReference, 'payer_phone' => $n->payerPhone,
+            ], $event);
+            $this->finish($event, 'needs_review', "Unexpected currency {$n->currency} ({$item->reference}).");
 
             return;
         }
 
         $attempt = $this->findAttempt($event, $n);
         if (! $attempt) {
-            // Money with no request behind it goes to the suspense queue (P2); for now it is kept here.
-            $this->finish($event, 'unmatched', 'No payment request matches this notification.');
+            if ($n->outcome !== IntentStatus::Succeeded) {
+                $this->finish($event, 'unmatched', 'No payment request matches this notification.');
+
+                return;
+            }
+
+            // Money arrived with no request behind it: hold it in suspense (P2-1, D-049).
+            $item = $this->suspense->capture('unmatched_payment', $event->provider, 'Money received with no matching payment request.', [
+                'amount' => $n->amount, 'provider_reference' => $n->providerReference, 'payer_phone' => $n->payerPhone,
+            ], $event);
+            $this->finish($event, 'unmatched', "No payment request matches this notification; held as {$item->reference}.");
 
             return;
         }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Collections;
 
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Reports\BeneficiariesReport;
 use App\Domain\Collections\Reports\CustomersReport;
 use App\Domain\Collections\Reports\GroupsReport;
 use App\Domain\Collections\Reports\InvoicesReport;
@@ -32,6 +33,7 @@ class ReportController extends Controller
         'requests' => RequestsReport::class,
         'settlements' => SettlementsReport::class,
         'payouts' => PayoutsReport::class,
+        'beneficiaries' => BeneficiariesReport::class,
     ];
 
     public static function make(string $key): Report

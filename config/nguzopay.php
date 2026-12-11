@@ -8,6 +8,15 @@ return [
     */
     'frontend_url' => rtrim(env('FRONTEND_URL', 'http://localhost:3000'), '/'),
 
+    /*
+    | Shared secret the portal sends with the browser's IP (X-NguzoPay-Client-IP) when it can't be
+    | listed in TRUSTED_PROXIES, e.g. on Vercel (D-046). Empty = the header is ignored.
+    | Must equal PORTAL_PROXY_SECRET in the portal and the value in Nginx's portal-secret snippet.
+    */
+    'portal' => [
+        'proxy_secret' => (string) env('PORTAL_PROXY_SECRET', ''),
+    ],
+
     'auth' => [
         // Lifetime of a portal API token, in minutes (Sanctum expiration).
         'token_ttl_minutes' => (int) env('AUTH_TOKEN_TTL_MINUTES', 60 * 24 * 7),
@@ -130,6 +139,8 @@ return [
                 'checksum_public_key' => env('AZAMPAY_CHECKSUM_PUBLIC_KEY'),
                 'checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_CHECKSUM_FIELDS', '')))),
                 'lookup_checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_LOOKUP_CHECKSUM_FIELDS', '')))),
+                // Name lookup also takes bank accounts ("bankName": "Azania Bank" in Azampay's schema). Off until tried in the sandbox (D-050).
+                'lookup_banks' => (bool) env('AZAMPAY_LOOKUP_BANKS', false),
                 // NguzoPay's payout float wallet at Azampay (the "source" of every transfer).
                 'source_name' => env('AZAMPAY_SOURCE_NAME', 'NGUZO Innovations Limited'),
                 'source_bank' => env('AZAMPAY_SOURCE_BANK', 'azampesa'),
@@ -254,9 +265,16 @@ return [
         ],
         // NguzoPay's fee per payout a business sends from its own provider account (D-043), billed monthly.
         'own_fee_fixed' => (int) env('PAYOUT_OWN_FEE_FIXED', 500),
+        // Beneficiary name checks (D-050). The stub answers locally and in tests; never in production.
+        'name_lookup_stub' => (bool) env('PAYOUT_NAME_LOOKUP_STUB', in_array(env('APP_ENV'), ['local', 'testing'], true)),
     ],
 
     // T+0 sweep (D-016): payments up to the daily cut-off settle the same day.
+    // Exception desk (P2-1, D-049): open suspense items older than this are emailed to NGUZO admins daily.
+    'suspense' => [
+        'alert_days' => (int) env('SUSPENSE_ALERT_DAYS', 2),
+    ],
+
     'settlement' => [
         'cutoff' => env('SETTLEMENT_CUTOFF', '15:00'),
         'timezone' => env('SETTLEMENT_TIMEZONE', 'Africa/Dar_es_Salaam'),

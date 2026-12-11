@@ -205,6 +205,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('payments/{payment}', [Collections\PaymentController::class, 'show'])->name('payments.show');
             Route::post('payments/{payment}/void', [Collections\PaymentController::class, 'void'])->name('payments.void');
             Route::get('settlements', [Collections\PaymentController::class, 'settlements'])->name('settlements.index');
+            Route::get('settlements/{settlement}', [Collections\PaymentController::class, 'settlement'])->name('settlements.show');
             Route::get('balance', [Collections\PaymentController::class, 'balance'])->name('balance');
             Route::get('summary', [Collections\PaymentController::class, 'summary'])->name('summary');
             Route::get('overview', Collections\OverviewController::class)->name('overview');
@@ -215,6 +216,24 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('payouts/settlement-account', [Collections\PayoutController::class, 'settlementAccount'])->name('payouts.settlement-account');
             Route::put('payouts/settlement-account', [Collections\PayoutController::class, 'updateSettlementAccount'])->middleware('two-factor')->name('payouts.settlement-account.update');
             Route::get('payouts/{payout}', [Collections\PayoutController::class, 'show'])->name('payouts.show');
+            // Beneficiaries (P3-1, D-050): saved recipients and groups. Changes need two-step verification.
+            Route::get('beneficiaries', [Collections\BeneficiaryController::class, 'index'])->name('beneficiaries.index');
+            Route::get('beneficiary-groups', [Collections\BeneficiaryController::class, 'groups'])->name('beneficiary-groups.index');
+            Route::get('beneficiaries/{beneficiary}', [Collections\BeneficiaryController::class, 'show'])->name('beneficiaries.show');
+            Route::middleware('two-factor')->group(function () {
+                Route::post('beneficiaries', [Collections\BeneficiaryController::class, 'store'])->middleware('throttle:60,1')->name('beneficiaries.store');
+                Route::post('beneficiaries/import', [Collections\BeneficiaryController::class, 'import'])->middleware('throttle:20,1')->name('beneficiaries.import');
+                Route::post('beneficiaries/move-group', [Collections\BeneficiaryController::class, 'move'])->name('beneficiaries.move-group');
+                Route::post('beneficiaries/name-check', [Collections\BeneficiaryController::class, 'nameCheckMany'])->middleware('throttle:10,1')->name('beneficiaries.name-check-many');
+                Route::patch('beneficiaries/{beneficiary}', [Collections\BeneficiaryController::class, 'update'])->name('beneficiaries.update');
+                Route::post('beneficiaries/{beneficiary}/name-check', [Collections\BeneficiaryController::class, 'nameCheck'])->middleware('throttle:30,1')->name('beneficiaries.name-check');
+                Route::post('beneficiaries/{beneficiary}/archive', [Collections\BeneficiaryController::class, 'archive'])->name('beneficiaries.archive');
+                Route::post('beneficiaries/{beneficiary}/restore', [Collections\BeneficiaryController::class, 'restore'])->name('beneficiaries.restore');
+                Route::post('beneficiary-groups', [Collections\BeneficiaryController::class, 'storeGroup'])->name('beneficiary-groups.store');
+                Route::patch('beneficiary-groups/{beneficiaryGroup}', [Collections\BeneficiaryController::class, 'updateGroup'])->name('beneficiary-groups.update');
+                Route::delete('beneficiary-groups/{beneficiaryGroup}', [Collections\BeneficiaryController::class, 'destroyGroup'])->name('beneficiary-groups.destroy');
+            });
+
             // Payment providers (D-043): which ones, and with NguzoPay's or the business's own account.
             Route::get('providers', [Collections\ProviderController::class, 'index'])->name('providers.index');
             Route::put('providers/{provider}', [Collections\ProviderController::class, 'update'])->middleware('throttle:20,1')->name('providers.update');
@@ -277,6 +296,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::get('payments', 'payments')->name('payments');
                 Route::get('payment-intents', 'requests')->name('payment-intents');
                 Route::get('settlements', 'settlements')->name('settlements');
+                Route::get('settlements/{settlement}', 'settlement')->name('settlements.show');
                 Route::get('bank-calls', 'bankCalls')->name('bank-calls');
                 Route::get('payouts', 'payouts')->name('payouts');
                 Route::get('reports/{report}/export', 'exportAdmin')->middleware('throttle:20,1')->name('reports.export');
@@ -294,7 +314,26 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('payouts/{payout}/check-rail', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-rail');
             });
 
+            // Exception desk (P2-1, D-049): suspense items, maker-checker on money actions.
+            Route::controller(Admin\SuspenseController::class)->prefix('suspense')->name('suspense.')->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('lookup', 'lookup')->name('lookup');
+                Route::get('events', 'events')->name('events');
+                Route::get('{suspenseItem}', 'show')->name('show');
+                Route::post('{suspenseItem}/notes', 'note')->name('note');
+                Route::middleware('two-factor')->group(function () {
+                    Route::post('/', 'store')->name('store');
+                    Route::post('{suspenseItem}/propose', 'propose')->name('propose');
+                    Route::post('{suspenseItem}/approve', 'approve')->name('approve');
+                    Route::post('{suspenseItem}/reject', 'reject')->name('reject');
+                    Route::post('{suspenseItem}/withdraw', 'withdraw')->name('withdraw');
+                    Route::post('{suspenseItem}/refunded', 'refunded')->name('refunded');
+                    Route::post('{suspenseItem}/dismiss', 'dismiss')->name('dismiss');
+                });
+            });
+
             Route::get('integrations', Admin\IntegrationController::class)->name('integrations');
+            Route::get('provider-blocks', [Admin\ProviderAdminController::class, 'blocks'])->name('provider-blocks');
 
             // Rate cards (D-041): platform prices and per-business overrides.
             Route::get('rate-cards', [PricingController::class, 'index'])->name('rate-cards.index');
@@ -328,6 +367,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                         Route::patch('sender-ids/{senderId}', 'senderIdStatus')->name('sender-ids.status');
                         Route::put('pricing', [Admin\BusinessManagementController::class, 'updatePricing'])->name('pricing');
                         Route::post('providers/{provider}/block', [Admin\ProviderAdminController::class, 'block'])->name('providers.block');
+                        Route::post('providers/{provider}/unblock', [Admin\ProviderAdminController::class, 'unblock'])->name('providers.unblock');
                     });
                 });
 

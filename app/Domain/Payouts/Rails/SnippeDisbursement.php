@@ -153,7 +153,9 @@ class SnippeDisbursement implements DisbursementRail
             'recipient_name' => mb_substr($payout->recipient_name, 0, 100),
             'narration' => mb_substr($payout->narration ?: "NguzoPay payout {$payout->reference}", 0, 100),
             'webhook_url' => $this->callbackUrl('snippe-payouts'),
-            'metadata' => ['payout_reference' => $payout->reference, 'business' => $payout->business?->code, 'kind' => $payout->kind],
+            'metadata' => ['payout_reference' => $payout->reference, 'business' => $payout->business?->code, 'kind' => $payout->kind]
+                // Saved recipients (D-050): their staff or supplier number shows in Snippe's dashboard.
+                + ($payout->beneficiary_id ? array_filter(['beneficiary' => $payout->beneficiary?->reference ?: $payout->beneficiary_id]) : []),
         ];
     }
 

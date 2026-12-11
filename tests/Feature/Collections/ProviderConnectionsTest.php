@@ -209,7 +209,7 @@ class ProviderConnectionsTest extends CollectionsTestCase
     public function test_nguzo_can_switch_a_business_provider_off(): void
     {
         $this->signIn(User::factory()->admin()->withTwoFactor()->create());
-        $this->postJson("/api/v1/admin/businesses/{$this->business->id}/providers/snippe/block", ['reason' => 'Chargeback review'])->assertOk();
+        $this->postJson("/api/v1/admin/businesses/{$this->business->id}/providers/snippe/block", ['reason' => 'Chargeback review', 'confirm_password' => 'password123'])->assertOk();
 
         $this->signIn($this->owner);
         $row = collect($this->getJson($this->url('providers'))->json('data'))->firstWhere('code', 'snippe');

@@ -8,6 +8,8 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+use App\Domain\Collections\Models\SuspenseItem;
+use App\Domain\Collections\Notifications\SuspenseAgeing;
 use App\Domain\Collections\Services\PaymentIntentService;
 use App\Domain\Collections\Services\PaymentReconciler;
 use App\Domain\Collections\Services\SettlementService;
@@ -15,9 +17,11 @@ use App\Domain\Developers\Jobs\DeliverWebhook;
 use App\Domain\Developers\Models\ApiRequestLog;
 use App\Domain\Developers\Models\WebhookDelivery;
 use App\Domain\Developers\Models\WebhookEvent;
+use App\Domain\Identity\Models\User;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('nguzopay:payments:reconcile', function (PaymentReconciler $reconciler, PaymentIntentService $intents) {
@@ -81,6 +85,24 @@ Artisan::command('nguzopay:fees:remind', function (FeeStatementService $statemen
     $this->info($statements->remind().' bill reminder(s) sent.');
 })->purpose('Remind businesses whose monthly bill is due today and still open (D-045)');
 Schedule::command('nguzopay:fees:remind')->dailyAt('08:00')->withoutOverlapping()->onOneServer();
+
+Artisan::command('nguzopay:suspense:remind', function () {
+    $days = (int) config('nguzopay.suspense.alert_days', 2);
+    $items = SuspenseItem::where('status', '!=', 'resolved')->where('received_at', '<', now()->subDays($days))->orderBy('received_at')->get();
+    if ($items->isEmpty()) {
+        $this->info('No old suspense items.');
+
+        return;
+    }
+    $admins = User::where('is_platform_admin', true)->whereNotNull('email')->get();
+    Notification::send($admins, new SuspenseAgeing(
+        $items->map(fn (SuspenseItem $s) => ['reference' => $s->reference, 'kind' => SuspenseItem::KINDS[$s->kind] ?? $s->kind, 'amount' => $s->amount, 'age_days' => $s->ageDays()])->all(),
+        (int) $items->where('holds_money', true)->sum('amount'),
+        $days,
+    ));
+    $this->info("{$items->count()} old suspense item(s); {$admins->count()} admin(s) told.");
+})->purpose('Email NGUZO admins about suspense items open longer than SUSPENSE_ALERT_DAYS (D-049)');
+Schedule::command('nguzopay:suspense:remind')->dailyAt('08:30')->timezone((string) config('nguzopay.settlement.timezone'))->withoutOverlapping()->onOneServer();
 
 Schedule::command('nguzopay:payouts:check-rails')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
 Schedule::command('nguzopay:settlements:close')
