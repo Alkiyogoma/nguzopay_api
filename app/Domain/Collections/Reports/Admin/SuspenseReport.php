@@ -90,10 +90,10 @@ class SuspenseReport extends Report
         $days = (int) config('nguzopay.suspense.alert_days', 2);
 
         return [
-            self::card('open', 'Not resolved', $unresolved()->count()),
-            self::card('held', 'Money held in suspense', (int) $unresolved()->where('holds_money', true)->sum('amount'), 'money'),
-            self::card('old', "Older than {$days} days", $unresolved()->where('received_at', '<', now()->subDays($days))->count()),
-            self::card('awaiting', 'Awaiting approval', $q()->whereIn('status', self::STAGES['awaiting'])->count()),
+            self::card('open', 'Unresolved', $unresolved()->count()),
+            self::card('held', 'Held', (int) $unresolved()->where('holds_money', true)->sum('amount'), 'money'),
+            self::card('old', "Over {$days} days", $unresolved()->where('received_at', '<', now()->subDays($days))->count()),
+            self::card('awaiting', 'To approve', $q()->whereIn('status', self::STAGES['awaiting'])->count()),
         ];
     }
 

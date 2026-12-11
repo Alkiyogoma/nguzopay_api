@@ -19,6 +19,7 @@ class PayoutResource extends JsonResource
         return [
             'id' => $this->id,
             'reference' => $this->reference,
+            'beneficiary_id' => $this->beneficiary_id,
             'kind' => $this->kind,
             'settlement_id' => $this->settlement_id,
             'amount' => $this->amount,

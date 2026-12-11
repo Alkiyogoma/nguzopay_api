@@ -139,6 +139,8 @@ return [
                 'checksum_public_key' => env('AZAMPAY_CHECKSUM_PUBLIC_KEY'),
                 'checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_CHECKSUM_FIELDS', '')))),
                 'lookup_checksum_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_LOOKUP_CHECKSUM_FIELDS', '')))),
+                // Name lookup also takes bank accounts ("bankName": "Azania Bank" in Azampay's schema). Off until tried in the sandbox (D-050).
+                'lookup_banks' => (bool) env('AZAMPAY_LOOKUP_BANKS', false),
                 // NguzoPay's payout float wallet at Azampay (the "source" of every transfer).
                 'source_name' => env('AZAMPAY_SOURCE_NAME', 'NGUZO Innovations Limited'),
                 'source_bank' => env('AZAMPAY_SOURCE_BANK', 'azampesa'),
@@ -263,6 +265,8 @@ return [
         ],
         // NguzoPay's fee per payout a business sends from its own provider account (D-043), billed monthly.
         'own_fee_fixed' => (int) env('PAYOUT_OWN_FEE_FIXED', 500),
+        // Beneficiary name checks (D-050). The stub answers locally and in tests; never in production.
+        'name_lookup_stub' => (bool) env('PAYOUT_NAME_LOOKUP_STUB', in_array(env('APP_ENV'), ['local', 'testing'], true)),
     ],
 
     // T+0 sweep (D-016): payments up to the daily cut-off settle the same day.

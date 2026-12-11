@@ -73,6 +73,12 @@ class AzampayDisbursement implements DisbursementRail
             : null;
     }
 
+    /** Whether a name lookup can be asked at all (key and fields configured). */
+    public function lookupReady(): bool
+    {
+        return (bool) $this->config('checksum_public_key') && (bool) $this->config('lookup_checksum_fields');
+    }
+
     /**
      * The name the wallet is registered to.
      *

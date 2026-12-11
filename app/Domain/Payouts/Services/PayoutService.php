@@ -100,6 +100,7 @@ class PayoutService
                 'narration' => isset($data['narration']) ? mb_substr(trim($data['narration']), 0, 140) : null,
                 'status' => 'requested',
                 'idempotency_key' => $data['idempotency_key'] ?? null,
+                'beneficiary_id' => $data['beneficiary_id'] ?? null,
                 'requested_by' => $actor->id,
             ]);
 
@@ -139,6 +140,7 @@ class PayoutService
             'status' => 'requested',
             'provider_connection_id' => $connection->id,
             'idempotency_key' => $data['idempotency_key'] ?? null,
+            'beneficiary_id' => $data['beneficiary_id'] ?? null,
             'requested_by' => $actor->id,
         ]);
         $this->audit->record('payout.requested', $payout, [
@@ -459,7 +461,7 @@ class PayoutService
     }
 
     /** @return array<string, mixed> */
-    private function destination(array $data): array
+    public function destination(array $data): array
     {
         if ($data['channel'] === 'mobile_money') {
             try {

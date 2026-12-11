@@ -130,7 +130,7 @@ class SuspenseController extends Controller
                 ['key' => 'events', 'label' => 'Events', 'value' => $base()->count(), 'format' => 'number'],
                 ['key' => 'unmatched', 'label' => 'Unmatched', 'value' => $base()->where('status', 'unmatched')->count(), 'format' => 'number'],
                 ['key' => 'review', 'label' => 'Needs review', 'value' => $base()->where('status', 'needs_review')->count(), 'format' => 'number'],
-                ['key' => 'not_captured', 'label' => 'Not in suspense', 'value' => $base()->whereNotIn('id', SuspenseItem::whereNotNull('inbound_event_id')->select('inbound_event_id'))->count(), 'format' => 'number'],
+                ['key' => 'not_captured', 'label' => 'Not added', 'value' => $base()->whereNotIn('id', SuspenseItem::whereNotNull('inbound_event_id')->select('inbound_event_id'))->count(), 'format' => 'number'],
             ],
         ]);
     }

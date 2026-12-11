@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** Withdrawals (D-027): the merchant asks; NGUZO finance pays. */
 class PayoutController extends Controller
@@ -39,14 +40,16 @@ class PayoutController extends Controller
         $data = $request->validate([
             'provider' => ['required', Rule::in(['snippe', 'azampay'])],
             'amount' => ['required', 'integer', 'min:1', 'max:10000000000'],
-            'channel' => ['required', Rule::in(['mobile_money', 'bank'])],
+            'beneficiary_id' => ['nullable', 'string'],
+            'channel' => ['required_without:beneficiary_id', 'nullable', Rule::in(['mobile_money', 'bank'])],
             'operator' => ['nullable', Rule::enum(MobileOperator::class)],
-            'bank_name' => ['required_if:channel,bank', 'nullable', 'string', 'max:100'],
-            'recipient_name' => ['required', 'string', 'max:150'],
-            'recipient_account' => ['required', 'string', 'max:40'],
+            'bank_name' => ['nullable', 'string', 'max:100'],
+            'recipient_name' => ['required_without:beneficiary_id', 'nullable', 'string', 'max:150'],
+            'recipient_account' => ['required_without:beneficiary_id', 'nullable', 'string', 'max:40'],
             'narration' => ['nullable', 'string', 'max:140'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
+        $data = $this->withBeneficiary($business, $data);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
         $stepUp->confirm($request, $request->user(), 'payouts.direct');
 
@@ -54,6 +57,24 @@ class PayoutController extends Controller
         $payout = $this->payouts->sendDirect($business, $data, $request->user(), $accounts);
 
         return (new PayoutResource($payout->load('requestedBy')))->response()->setStatusCode($repeat ? 200 : 201);
+    }
+
+    /** A saved beneficiary (D-050) decides where the money goes; typed account fields are ignored. */
+    private function withBeneficiary(Business $business, array $data): array
+    {
+        if (empty($data['beneficiary_id'])) {
+            if (($data['channel'] ?? null) === 'bank' && empty($data['bank_name'])) {
+                throw ValidationException::withMessages(['bank_name' => 'Choose the bank.']);
+            }
+
+            return $data;
+        }
+        $b = $business->beneficiaries()->active()->find($data['beneficiary_id']);
+        if (! $b) {
+            throw ValidationException::withMessages(['beneficiary_id' => 'Choose one of your saved beneficiaries.']);
+        }
+
+        return $b->payoutData() + $data;
     }
 
     public function balance(Business $business): JsonResponse
@@ -69,14 +90,16 @@ class PayoutController extends Controller
 
         $data = $request->validate([
             'amount' => ['required', 'integer', 'min:1', 'max:10000000000'],
-            'channel' => ['required', Rule::in(['mobile_money', 'bank'])],
+            'beneficiary_id' => ['nullable', 'string'],
+            'channel' => ['required_without:beneficiary_id', 'nullable', Rule::in(['mobile_money', 'bank'])],
             'operator' => ['nullable', Rule::enum(MobileOperator::class)],
-            'bank_name' => ['required_if:channel,bank', 'nullable', 'string', 'max:100'],
-            'recipient_name' => ['required', 'string', 'max:150'],
-            'recipient_account' => ['required', 'string', 'max:40'],
+            'bank_name' => ['nullable', 'string', 'max:100'],
+            'recipient_name' => ['required_without:beneficiary_id', 'nullable', 'string', 'max:150'],
+            'recipient_account' => ['required_without:beneficiary_id', 'nullable', 'string', 'max:40'],
             'narration' => ['nullable', 'string', 'max:140'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
+        $data = $this->withBeneficiary($business, $data);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
         $stepUp->confirm($request, $request->user(), 'payouts.request');
 

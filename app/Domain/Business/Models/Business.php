@@ -16,6 +16,8 @@ use App\Domain\Collections\Models\Settlement;
 use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Developers\Models\WebhookEndpoint;
 use App\Domain\Identity\Models\User;
+use App\Domain\Payouts\Models\Beneficiary;
+use App\Domain\Payouts\Models\BeneficiaryGroup;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
 use Database\Factories\BusinessFactory;
@@ -140,6 +142,16 @@ class Business extends Model
     public function payouts(): HasMany
     {
         return $this->hasMany(Payout::class);
+    }
+
+    public function beneficiaries(): HasMany
+    {
+        return $this->hasMany(Beneficiary::class);
+    }
+
+    public function beneficiaryGroups(): HasMany
+    {
+        return $this->hasMany(BeneficiaryGroup::class);
     }
 
     public function settlementAccount(): HasOne
