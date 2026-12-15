@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Developers\Jobs\DeliverWebhook;
+use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Developers\Models\ApiRequestLog;
 use App\Domain\Developers\Models\WebhookDelivery;
 use App\Domain\Developers\Models\WebhookEndpoint;
@@ -18,7 +19,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
-/** Developer portal (D-038, D-039): webhook endpoints, their deliveries, and API request logs. */
+/** Developer portal (D-038, D-039): each API key's webhook endpoint, its deliveries, and API request logs. */
 class DeveloperController extends Controller
 {
     public function __construct(private readonly WebhookEndpointService $endpoints) {}
@@ -27,47 +28,52 @@ class DeveloperController extends Controller
     {
         $this->authorize('manageApiKeys', $business);
 
+        $endpoints = $business->webhookEndpoints()->with('apiKey:id,name,prefix,revoked_at')->latest('webhook_endpoints.created_at')->get();
+
         return response()->json([
-            'data' => $business->webhookEndpoints()->latest()->get()->map(fn (WebhookEndpoint $e) => $this->endpoint($e)),
+            'data' => $endpoints->map(fn (WebhookEndpoint $e) => $this->endpoint($e)),
             'events' => collect(WebhookEvents::ALL)->map(fn ($label, $value) => compact('value', 'label'))->values(),
-            'max' => WebhookEndpointService::MAX_PER_BUSINESS,
         ]);
     }
 
-    public function storeEndpoint(Request $request, Business $business, StepUp $stepUp): JsonResponse
+    public function storeEndpoint(Request $request, Business $business, ApiKey $apiKey, StepUp $stepUp): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        abort_unless($apiKey->business_id === $business->id, 404);
         $data = $this->validated($request, creating: true);
         $stepUp->confirm($request, $request->user(), 'webhooks.create');
 
-        [$webhookEndpoint, $secret] = $this->endpoints->create($business, $data, $request->user());
+        [$webhookEndpoint, $secret] = $this->endpoints->create($apiKey, $data, $request->user());
 
-        return response()->json(['data' => $this->endpoint($webhookEndpoint), 'secret' => $secret], 201);
+        return response()->json(['data' => $this->endpoint($webhookEndpoint->load('apiKey:id,name,prefix,revoked_at')), 'secret' => $secret], 201);
     }
 
     public function updateEndpoint(Request $request, Business $business, WebhookEndpoint $webhookEndpoint, StepUp $stepUp): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        $this->assertOwned($business, $webhookEndpoint);
         $data = $this->validated($request, creating: false);
         // Pointing business events at a new address needs the same proof as creating it.
         if (isset($data['url']) && $data['url'] !== $webhookEndpoint->url) {
             $stepUp->confirm($request, $request->user(), 'webhooks.update');
         }
 
-        return response()->json(['data' => $this->endpoint($this->endpoints->update($webhookEndpoint, $data, $request->user()))]);
+        return response()->json(['data' => $this->endpoint($this->endpoints->update($webhookEndpoint, $data, $request->user())->load('apiKey:id,name,prefix,revoked_at'))]);
     }
 
     public function rollSecret(Request $request, Business $business, WebhookEndpoint $webhookEndpoint, StepUp $stepUp): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        $this->assertOwned($business, $webhookEndpoint);
         $stepUp->confirm($request, $request->user(), 'webhooks.roll_secret');
 
-        return response()->json(['data' => $this->endpoint($webhookEndpoint), 'secret' => $this->endpoints->rollSecret($webhookEndpoint, $request->user())]);
+        return response()->json(['data' => $this->endpoint($webhookEndpoint->load('apiKey:id,name,prefix,revoked_at')), 'secret' => $this->endpoints->rollSecret($webhookEndpoint, $request->user())]);
     }
 
     public function destroyEndpoint(Request $request, Business $business, WebhookEndpoint $webhookEndpoint): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        $this->assertOwned($business, $webhookEndpoint);
         $this->endpoints->delete($webhookEndpoint, $request->user());
 
         return response()->json(null, 204);
@@ -77,6 +83,7 @@ class DeveloperController extends Controller
     public function test(Business $business, WebhookEndpoint $webhookEndpoint, WebhookDispatcher $dispatcher, WebhookSender $sender): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        $this->assertOwned($business, $webhookEndpoint);
         abort_unless($webhookEndpoint->enabled, 422, 'Switch the endpoint on first.');
 
         $webhookDelivery = $sender->attempt($dispatcher->ping($webhookEndpoint));
@@ -91,6 +98,7 @@ class DeveloperController extends Controller
     public function deliveries(Request $request, Business $business, WebhookEndpoint $webhookEndpoint): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
+        $this->assertOwned($business, $webhookEndpoint);
         $f = $request->validate(['status' => ['nullable', Rule::in(['pending', 'succeeded', 'failed'])]]);
 
         $page = $webhookEndpoint->deliveries()->with('event')
@@ -106,7 +114,7 @@ class DeveloperController extends Controller
     public function delivery(Business $business, WebhookDelivery $webhookDelivery): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
-        abort_unless($webhookDelivery->loadMissing('endpoint')->endpoint?->business_id === $business->id, 404);
+        abort_unless($webhookDelivery->loadMissing('endpoint.apiKey')->endpoint?->apiKey?->business_id === $business->id, 404);
 
         return response()->json(['data' => $this->deliveryData($webhookDelivery->load('event'), withBody: true)]);
     }
@@ -114,7 +122,7 @@ class DeveloperController extends Controller
     public function resend(Request $request, Business $business, WebhookDelivery $webhookDelivery): JsonResponse
     {
         $this->authorize('manageApiKeys', $business);
-        abort_unless($webhookDelivery->loadMissing('endpoint')->endpoint?->business_id === $business->id, 404);
+        abort_unless($webhookDelivery->loadMissing('endpoint.apiKey')->endpoint?->apiKey?->business_id === $business->id, 404);
 
         $webhookDelivery = $this->endpoints->redeliver($webhookDelivery, $request->user());
         DeliverWebhook::dispatch($webhookDelivery->id);
@@ -165,6 +173,11 @@ class DeveloperController extends Controller
         ]);
     }
 
+    private function assertOwned(Business $business, WebhookEndpoint $endpoint): void
+    {
+        abort_unless($endpoint->loadMissing('apiKey')->apiKey?->business_id === $business->id, 404);
+    }
+
     private function validated(Request $request, bool $creating): array
     {
         $req = $creating ? 'required' : 'sometimes';
@@ -184,6 +197,7 @@ class DeveloperController extends Controller
 
         return [
             'id' => $e->id,
+            'api_key' => $e->apiKey ? ['id' => $e->apiKey->id, 'name' => $e->apiKey->name, 'prefix' => $e->apiKey->prefix, 'revoked_at' => $e->apiKey->revoked_at?->toIso8601String()] : null,
             'url' => $e->url,
             'description' => $e->description,
             'events' => $e->events,

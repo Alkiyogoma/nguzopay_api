@@ -2,7 +2,7 @@
 
 namespace App\Domain\Developers\Services;
 
-use App\Domain\Business\Models\Business;
+use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Developers\Models\WebhookDelivery;
 use App\Domain\Developers\Models\WebhookEndpoint;
 use App\Domain\Developers\Support\SafeUrl;
@@ -12,18 +12,19 @@ use App\Domain\Platform\Services\AuditLogger;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
-/** Merchant webhook endpoints (D-038). Secrets are "whsec_" + 40 characters, shown on create and roll only. */
+/**
+ * Merchant webhook endpoints (D-038). Each is tied to one API key with that key's callback URL.
+ * Secrets are "whsec_" + 40 characters, shown on create and roll only.
+ */
 class WebhookEndpointService
 {
-    public const MAX_PER_BUSINESS = 5;
-
     public function __construct(private readonly AuditLogger $audit) {}
 
     /** @return array{0: WebhookEndpoint, 1: string} */
-    public function create(Business $business, array $data, User $actor): array
+    public function create(ApiKey $key, array $data, User $actor): array
     {
-        if ($business->webhookEndpoints()->count() >= self::MAX_PER_BUSINESS) {
-            throw ValidationException::withMessages(['url' => 'A business can have at most '.self::MAX_PER_BUSINESS.' endpoints.']);
+        if ($key->webhookEndpoint()->exists()) {
+            throw ValidationException::withMessages(['url' => 'This API key already has a webhook endpoint.']);
         }
         $this->checkUrl($data['url']);
 
@@ -35,12 +36,12 @@ class WebhookEndpointService
             'enabled' => true,
         ]);
         $endpoint->id = $endpoint->newUniqueId();
-        $endpoint->business_id = $business->id;
+        $endpoint->api_key_id = $key->id;
         $endpoint->created_by = $actor->id;
         $endpoint->secret = $secret;
         $endpoint->save();
 
-        $this->audit->record('webhook_endpoint.created', $endpoint, ['url' => $endpoint->url, 'events' => $endpoint->events], actor: $actor, business: $business);
+        $this->audit->record('webhook_endpoint.created', $endpoint, ['url' => $endpoint->url, 'events' => $endpoint->events, 'api_key_id' => $key->id], actor: $actor, business: $key->loadMissing('business')->business);
 
         return [$endpoint, $secret];
     }
@@ -65,7 +66,7 @@ class WebhookEndpointService
         $changes = array_keys($endpoint->getDirty());
         $endpoint->save();
 
-        $this->audit->record('webhook_endpoint.updated', $endpoint, ['changed' => $changes, 'url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('business')->business);
+        $this->audit->record('webhook_endpoint.updated', $endpoint, ['changed' => $changes, 'url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('apiKey.business')->apiKey?->business);
 
         return $endpoint;
     }
@@ -75,14 +76,14 @@ class WebhookEndpointService
         $secret = 'whsec_'.Str::random(40);
         $endpoint->secret = $secret;
         $endpoint->save();
-        $this->audit->record('webhook_endpoint.secret_rolled', $endpoint, ['url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('business')->business);
+        $this->audit->record('webhook_endpoint.secret_rolled', $endpoint, ['url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('apiKey.business')->apiKey?->business);
 
         return $secret;
     }
 
     public function delete(WebhookEndpoint $endpoint, User $actor): void
     {
-        $this->audit->record('webhook_endpoint.deleted', $endpoint, ['url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('business')->business);
+        $this->audit->record('webhook_endpoint.deleted', $endpoint, ['url' => $endpoint->url], actor: $actor, business: $endpoint->loadMissing('apiKey.business')->apiKey?->business);
         $endpoint->delete();
     }
 
@@ -92,9 +93,9 @@ class WebhookEndpointService
         if ($delivery->status === 'succeeded') {
             throw ValidationException::withMessages(['delivery' => 'This delivery already succeeded.']);
         }
-        $delivery->loadMissing('event', 'endpoint.business');
+        $delivery->loadMissing('event', 'endpoint.apiKey.business');
         $delivery->forceFill(['status' => 'pending', 'next_attempt_at' => now()])->save();
-        $this->audit->record('webhook_delivery.resent', $delivery, ['event' => $delivery->event?->type], actor: $actor, business: $delivery->endpoint->business);
+        $this->audit->record('webhook_delivery.resent', $delivery, ['event' => $delivery->event?->type], actor: $actor, business: $delivery->endpoint?->apiKey?->business);
 
         return $delivery;
     }

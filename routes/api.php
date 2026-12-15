@@ -258,15 +258,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
             });
             // Developer portal (D-038, D-039): webhooks and API logs, for whoever manages API keys.
             Route::get('webhook-endpoints', [DeveloperController::class, 'endpoints'])->name('webhook-endpoints.index');
-            Route::get('webhook-endpoints/{webhookEndpoint}/deliveries', [DeveloperController::class, 'deliveries'])->name('webhook-endpoints.deliveries');
-            Route::post('webhook-endpoints/{webhookEndpoint}/test', [DeveloperController::class, 'test'])->middleware('throttle:10,1')->name('webhook-endpoints.test');
+            Route::get('webhook-endpoints/{webhookEndpoint}/deliveries', [DeveloperController::class, 'deliveries'])->withoutScopedBindings()->name('webhook-endpoints.deliveries');
+            Route::post('webhook-endpoints/{webhookEndpoint}/test', [DeveloperController::class, 'test'])->withoutScopedBindings()->middleware('throttle:10,1')->name('webhook-endpoints.test');
             Route::get('webhook-deliveries/{webhookDelivery}', [DeveloperController::class, 'delivery'])->withoutScopedBindings()->name('webhook-deliveries.show');
             Route::post('webhook-deliveries/{webhookDelivery}/resend', [DeveloperController::class, 'resend'])->withoutScopedBindings()->middleware('throttle:30,1')->name('webhook-deliveries.resend');
             Route::middleware('two-factor')->group(function () {
-                Route::post('webhook-endpoints', [DeveloperController::class, 'storeEndpoint'])->middleware('throttle:10,1')->name('webhook-endpoints.store');
-                Route::patch('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'updateEndpoint'])->name('webhook-endpoints.update');
-                Route::post('webhook-endpoints/{webhookEndpoint}/roll-secret', [DeveloperController::class, 'rollSecret'])->name('webhook-endpoints.roll-secret');
-                Route::delete('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'destroyEndpoint'])->name('webhook-endpoints.destroy');
+                Route::post('api-keys/{apiKey}/webhook-endpoint', [DeveloperController::class, 'storeEndpoint'])->middleware('throttle:10,1')->name('api-keys.webhook-endpoint.store');
+                Route::patch('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'updateEndpoint'])->withoutScopedBindings()->name('webhook-endpoints.update');
+                Route::post('webhook-endpoints/{webhookEndpoint}/roll-secret', [DeveloperController::class, 'rollSecret'])->withoutScopedBindings()->name('webhook-endpoints.roll-secret');
+                Route::delete('webhook-endpoints/{webhookEndpoint}', [DeveloperController::class, 'destroyEndpoint'])->withoutScopedBindings()->name('webhook-endpoints.destroy');
             });
             Route::get('api-logs', [DeveloperController::class, 'logs'])->name('api-logs');
 

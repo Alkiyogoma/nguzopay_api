@@ -4,9 +4,11 @@ namespace App\Domain\Developers\Services;
 
 use App\Domain\Business\Models\Business;
 use App\Domain\Developers\Models\ApiKey;
+use App\Domain\Developers\Models\WebhookEndpoint;
 use App\Domain\Identity\Models\User;
 use App\Domain\Platform\Services\AuditLogger;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -19,29 +21,48 @@ class ApiKeyService
 
     public const SIGNING_PREFIX = 'np_sig_';
 
-    /** @return array{0: ApiKey, 1: string, 2: string} the key, its secret and its signing secret (both shown once) */
-    public function create(Business $business, string $name, array $scopes, ?CarbonInterface $expiresAt, User $actor, bool $requireSignature = false): array
-    {
+    /**
+     * Create an API key with its webhook endpoint in one shot: the key, its secret, its signing
+     * secret (both shown once), and the webhook signing secret (also shown once).
+     *
+     * @param  array{url: string, events: array<int, string>, description?: ?string}  $webhook
+     * @return array{0: ApiKey, 1: string, 2: string, 3: WebhookEndpoint, 4: string}
+     */
+    public function create(
+        Business $business,
+        string $name,
+        array $scopes,
+        ?CarbonInterface $expiresAt,
+        User $actor,
+        bool $requireSignature = false,
+        ?array $webhook = null,
+    ): array {
         $secret = self::PREFIX.Str::random(40);
         $signing = self::SIGNING_PREFIX.Str::random(40);
 
-        $key = new ApiKey([
-            'name' => $name,
-            'prefix' => substr($secret, 0, 14),
-            'token_hash' => ApiKey::hash($secret),
-            'scopes' => array_values(array_unique($scopes)),
-            'expires_at' => $expiresAt,
-            'created_by' => $actor->id,
-            'require_signature' => $requireSignature,
-        ]);
-        $key->id = $key->newUniqueId();
-        $key->business_id = $business->id;
-        $key->signing_secret = $signing;
-        $key->save();
+        return DB::transaction(function () use ($business, $name, $scopes, $expiresAt, $actor, $requireSignature, $webhook, $secret, $signing) {
+            $key = new ApiKey([
+                'name' => $name,
+                'prefix' => substr($secret, 0, 14),
+                'token_hash' => ApiKey::hash($secret),
+                'scopes' => array_values(array_unique($scopes)),
+                'expires_at' => $expiresAt,
+                'created_by' => $actor->id,
+                'require_signature' => $requireSignature,
+            ]);
+            $key->id = $key->newUniqueId();
+            $key->business_id = $business->id;
+            $key->signing_secret = $signing;
+            $key->save();
 
-        $this->audit->record('api_key.created', $key, ['name' => $name, 'prefix' => $key->prefix, 'scopes' => $key->scopes, 'require_signature' => $requireSignature], actor: $actor, business: $business);
+            $this->audit->record('api_key.created', $key, ['name' => $name, 'prefix' => $key->prefix, 'scopes' => $key->scopes, 'require_signature' => $requireSignature], actor: $actor, business: $business);
 
-        return [$key, $secret, $signing];
+            [$endpoint, $whsec] = $webhook
+                ? app(WebhookEndpointService::class)->create($key, $webhook, $actor)
+                : [null, null];
+
+            return [$key, $secret, $signing, $endpoint, $whsec];
+        });
     }
 
     /** New signing secret (D-039); the old one stops working at once. */

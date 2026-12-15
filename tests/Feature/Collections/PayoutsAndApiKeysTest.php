@@ -105,9 +105,17 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
 
     public function test_api_keys_are_shown_once_scoped_and_revocable(): void
     {
+        config(['nguzopay.webhooks.allow_private_targets' => true]);
         $this->collect(40_000);
 
-        $res = $this->postJson($this->url('api-keys'), ['confirm_password' => 'password123', 'name' => 'School ERP', 'scopes' => ['balance:read', 'payments:read', 'payments:write'], 'expires_in_days' => 90])->assertCreated();
+        $res = $this->postJson($this->url('api-keys'), [
+            'confirm_password' => 'password123',
+            'name' => 'School ERP',
+            'scopes' => ['balance:read', 'payments:read', 'payments:write'],
+            'expires_in_days' => 90,
+            'callback_url' => 'https://erp.school.example/nguzopay',
+            'events' => ['*'],
+        ])->assertCreated();
         $secret = $res->json('secret');
         $this->assertStringStartsWith('np_sk_', $secret);
         $this->assertSame(substr($secret, 0, 14), $res->json('data.prefix'));

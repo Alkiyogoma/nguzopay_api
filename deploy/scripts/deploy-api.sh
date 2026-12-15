@@ -53,6 +53,7 @@ echo "$REF $(git rev-parse --short HEAD) $(date -Is)" > REVISION
 chown -R "$RUN_AS:$RUN_AS" "$APP"; chmod -R o-rwx "$APP"   # Nginx reads public/ through its ACL only
 
 as_app composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+artisan config:clear --quiet                # the check must read .env with the NEW code, not the old release's cached config
 artisan nguzopay:security-check            # stops the deploy on unsafe production settings
 artisan storage:link --quiet || true
 artisan optimize

@@ -102,7 +102,7 @@ class WebhookSender
                 if ($endpoint->enabled && $endpoint->consecutive_failures >= self::DISABLE_AFTER) {
                     $endpoint->enabled = false;
                     $endpoint->disabled_reason = 'Switched off after '.self::DISABLE_AFTER.' failed deliveries in a row.';
-                    $this->audit->record('webhook_endpoint.auto_disabled', $endpoint, ['url' => $endpoint->url], business: $endpoint->loadMissing('business')->business);
+                    $this->audit->record('webhook_endpoint.auto_disabled', $endpoint, ['url' => $endpoint->url], business: $endpoint->loadMissing('apiKey.business')->apiKey?->business);
                 }
             }
             $endpoint->save();

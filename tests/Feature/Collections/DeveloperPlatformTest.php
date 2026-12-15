@@ -31,11 +31,27 @@ class DeveloperPlatformTest extends CollectionsTestCase
         $this->owner->forceFill(['two_factor_enabled' => true])->save();
     }
 
-    private function endpoint(array $events = ['*']): array
+    /**
+     * Create an API key with its webhook endpoint (one per key). The response carries
+     * both `secret` (whsec_…) and `webhook_secret` — the test keeps `secret` as the whsec
+     * for backwards compatibility with existing assertions.
+     */
+    private function endpoint(array $events = ['*'], ?string $url = null, string $name = 'School ERP'): array
     {
-        return $this->postJson($this->url('webhook-endpoints'), [
-            'confirm_password' => 'password123', 'url' => self::HOOK, 'events' => $events, 'description' => 'School ERP',
+        $res = $this->postJson($this->url('api-keys'), [
+            'confirm_password' => 'password123',
+            'name' => $name,
+            'scopes' => ['balance:read', 'payments:read'],
+            'callback_url' => $url ?? self::HOOK,
+            'webhook_description' => 'School ERP',
+            'events' => $events,
         ])->assertCreated()->json();
+
+        return [
+            'data' => $res['data']['webhook'] + ['id' => $res['data']['webhook']['id']],
+            'secret' => $res['webhook_secret'],
+            'api_key_id' => $res['data']['id'],
+        ];
     }
 
     private function paidInvoice(int $amount = 30_000, int $pay = 10_000): array
@@ -56,7 +72,7 @@ class DeveloperPlatformTest extends CollectionsTestCase
         $created = $this->endpoint();
         $secret = $created['secret'];
         $this->assertStringStartsWith('whsec_', $secret);
-        $this->getJson($this->url('webhook-endpoints'))->assertOk()->assertJsonMissing(['secret' => $secret])->assertJsonPath('data.0.url', self::HOOK);
+        $this->getJson($this->url('webhook-endpoints'))->assertOk()->assertJsonMissing(['secret' => $secret])->assertJsonPath('data.0.url', self::HOOK)->assertJsonPath('data.0.api_key.id', $created['api_key_id']);
 
         $this->paidInvoice(10_000, 10_000);
 
@@ -167,13 +183,16 @@ class DeveloperPlatformTest extends CollectionsTestCase
         }
         $this->assertSame('8.8.8.8', SafeUrl::check('https://8.8.8.8/hook')['ip']);
 
-        $this->postJson($this->url('webhook-endpoints'), ['confirm_password' => 'password123', 'url' => 'https://192.168.1.10/hook', 'events' => ['*']])
-            ->assertJsonValidationErrors('url');
+        $this->postJson($this->url('api-keys'), [
+            'confirm_password' => 'password123', 'name' => 'ERP', 'scopes' => ['balance:read'],
+            'callback_url' => 'https://192.168.1.10/hook', 'events' => ['*'],
+        ])->assertJsonValidationErrors('url');
     }
 
     public function test_webhooks_need_the_api_keys_permission_and_step_up(): void
     {
-        $this->postJson($this->url('webhook-endpoints'), ['url' => self::HOOK, 'events' => ['*']])->assertStatus(422)->assertJsonValidationErrors('confirm_password');
+        $this->postJson($this->url('api-keys'), ['name' => 'ERP', 'scopes' => ['balance:read'], 'callback_url' => self::HOOK, 'events' => ['*']])
+            ->assertStatus(422)->assertJsonValidationErrors('confirm_password');
 
         $support = User::factory()->create();
         $this->business->members()->create(['user_id' => $support->id, 'role' => StaffRole::Support, 'status' => 'active']);

@@ -25,6 +25,16 @@ class ApiKeyResource extends JsonResource
             'status' => $this->revoked_at ? 'revoked' : ($this->expires_at?->isPast() ? 'expired' : 'active'),
             'created_by' => $this->whenLoaded('creator', fn () => $this->creator ? ['id' => $this->creator->id, 'name' => $this->creator->name] : null),
             'created_at' => $this->created_at?->toIso8601String(),
+            'webhook' => $this->whenLoaded('webhookEndpoint', fn () => $this->webhookEndpoint ? [
+                'id' => $this->webhookEndpoint->id,
+                'url' => $this->webhookEndpoint->url,
+                'description' => $this->webhookEndpoint->description,
+                'events' => $this->webhookEndpoint->events,
+                'enabled' => (bool) $this->webhookEndpoint->enabled,
+                'disabled_reason' => $this->webhookEndpoint->disabled_reason,
+                'last_success_at' => $this->webhookEndpoint->last_success_at?->toIso8601String(),
+                'last_failure_at' => $this->webhookEndpoint->last_failure_at?->toIso8601String(),
+            ] : null),
         ];
     }
 }

@@ -67,7 +67,8 @@ class SecurityHardeningTest extends TestCase
         $this->putJson("/api/v1/businesses/{$business->id}/payouts/settlement-account", $account)->assertJsonValidationErrors('confirm_password');
         $this->putJson("/api/v1/businesses/{$business->id}/payouts/settlement-account", $account + ['confirm_password' => 'password123'])->assertOk();
 
-        $key = ['name' => 'ERP', 'scopes' => ['balance:read']];
+        config(['nguzopay.webhooks.allow_private_targets' => true]);
+        $key = ['name' => 'ERP', 'scopes' => ['balance:read'], 'callback_url' => 'https://erp.example/nguzopay', 'events' => ['*']];
         $this->postJson("/api/v1/businesses/{$business->id}/api-keys", $key)->assertJsonValidationErrors('confirm_password');
         $this->postJson("/api/v1/businesses/{$business->id}/api-keys", $key + ['confirm_password' => 'password123'])->assertCreated();
     }

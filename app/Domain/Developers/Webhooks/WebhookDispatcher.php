@@ -15,7 +15,9 @@ class WebhookDispatcher
 {
     public function emit(string $businessId, string $type, array $payload): ?WebhookEvent
     {
-        $endpoints = WebhookEndpoint::where('business_id', $businessId)->where('enabled', true)->get()
+        $endpoints = WebhookEndpoint::where('enabled', true)
+            ->whereHas('apiKey', fn ($q) => $q->where('business_id', $businessId)->whereNull('revoked_at'))
+            ->get()
             ->filter(fn (WebhookEndpoint $e) => $e->wants($type));
 
         if ($endpoints->isEmpty()) {
@@ -28,7 +30,8 @@ class WebhookDispatcher
     /** A "ping" to one endpoint, from the portal's "Send test event". The caller sends it at once. */
     public function ping(WebhookEndpoint $endpoint): WebhookDelivery
     {
-        $event = $this->record($endpoint->business_id, 'ping', [
+        $businessId = $endpoint->loadMissing('apiKey')->apiKey?->business_id;
+        $event = $this->record($businessId, 'ping', [
             'object' => 'ping',
             'message' => 'Test event from the NguzoPay portal.',
             'endpoint_id' => $endpoint->id,

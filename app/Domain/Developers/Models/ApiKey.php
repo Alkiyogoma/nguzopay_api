@@ -8,6 +8,7 @@ use App\Domain\Platform\Vault\VaultEncrypted;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /** A merchant's secret key for the NguzoPay API (D-028). Only its SHA-256 hash is stored. */
 class ApiKey extends Model
@@ -49,6 +50,11 @@ class ApiKey extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function webhookEndpoint(): HasOne
+    {
+        return $this->hasOne(WebhookEndpoint::class);
     }
 
     public function isUsable(): bool

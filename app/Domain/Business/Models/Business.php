@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -98,9 +99,9 @@ class Business extends Model
             ?? (string) config('nguzopay.sms.default_sender_id');
     }
 
-    public function webhookEndpoints(): HasMany
+    public function webhookEndpoints(): HasManyThrough
     {
-        return $this->hasMany(WebhookEndpoint::class);
+        return $this->hasManyThrough(WebhookEndpoint::class, ApiKey::class);
     }
 
     public function senderIds(): HasMany
