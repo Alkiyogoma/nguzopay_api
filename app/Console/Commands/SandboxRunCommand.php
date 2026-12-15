@@ -117,22 +117,30 @@ class SandboxRunCommand extends Command
             'description' => 'NguzoPay sandbox check',
             'idempotency_key' => 'sandbox-'.now()->format('YmdHis'),
         ]);
-        $this->line("Payment request {$intent->id} sent to {$provider}.");
+        $this->line("Payment request {$intent->id} created for {$provider}.");
 
         // 3. Wait for the payer and the provider's webhook (or settle from provider status).
         if ($provider === 'mock') {
             $this->simulateMock($intent);
-        } else {
-            $this->warn('Approve the prompt on the phone now…');
         }
         // Webhooks are processed on the "payments" queue; real providers may not reach a laptop,
         // so the reconciler also asks the provider directly every 30 s.
         $deadline = time() + (int) $this->option('timeout');
         $lastReconcile = time();
+        $reportedPush = $provider === 'mock';
         while (time() < $deadline) {
             $intent->refresh();
             if (! $intent->status->isOpen()) {
                 break;
+            }
+            if (! $reportedPush && $intent->status === IntentStatus::Processing) {
+                $attempt = $intent->attempts()->reorder('id', 'desc')->first();
+                if ($attempt?->status === IntentStatus::Processing) {
+                    $this->warn($attempt->error_kind === 'ambiguous'
+                        ? 'The provider did not confirm the push. Approve it if it appears on the phone.'
+                        : 'Approve the prompt on the phone now…');
+                    $reportedPush = true;
+                }
             }
             if ($provider !== 'mock' && time() - $lastReconcile >= 30) {
                 $reconciler->run();

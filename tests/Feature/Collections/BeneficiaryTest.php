@@ -74,6 +74,11 @@ class BeneficiaryTest extends CollectionsTestCase
             ->assertJsonPath('data.name_check', 'matched')->assertJsonPath('history.0.label', 'Name checked');
         $this->postJson($this->url('beneficiaries/name-check'), ['ids' => $rows->pluck('id')->all()])
             ->assertOk()->assertJsonPath('checked', 3)->assertJsonPath('results.mismatch', 1);
+
+        // A failed lookup is an error status, never a 200 with the failure in the body.
+        $this->postJson($this->url("beneficiaries/{$rows['Nobody']['id']}/name-check"))->assertUnprocessable()
+            ->assertJsonPath('code', 'name_check_failed')->assertJsonPath('message', 'No account found (test).')
+            ->assertJsonPath('data.data.name_check', 'not_found');
     }
 
     public function test_real_lookup_uses_azampay_for_its_wallets_and_reports_the_rest_unavailable(): void

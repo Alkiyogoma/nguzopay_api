@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
+use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Reports\BeneficiariesReport;
@@ -88,7 +89,13 @@ class BeneficiaryController extends Controller
     {
         $this->authorize('requestPayouts', $business);
 
-        return response()->json($this->detail($request, $this->service->checkName($beneficiary, $request->user())));
+        $beneficiary = $this->service->checkName($beneficiary, $request->user());
+        $detail = $this->detail($request, $beneficiary);
+        if (in_array($beneficiary->name_check, ['not_found', 'unavailable'], true)) {
+            throw new ActionFailed($beneficiary->name_check_message ?: 'The name could not be checked.', 'name_check_failed', $detail);
+        }
+
+        return response()->json($detail);
     }
 
     /** Check up to 50 at once (after an import, or ones not checked yet). */

@@ -113,7 +113,8 @@ class AzampayDisbursementTest extends CollectionsTestCase
         $payout = $this->payout();
         $this->fake(['api-disbursement-sandbox.azampay.co.tz/*' => Http::response(['success' => false, 'message' => 'Invalid BankName.', 'status' => 400], 400)]);
 
-        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertOk()
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/send-azampay", ['confirm_password' => 'password123'])->assertUnprocessable()
+            ->assertJsonPath('code', 'payout_refused')
             ->assertJsonPath('data.status', 'requested')->assertJsonPath('data.rail', null)
             ->assertJsonPath('data.rail_message', 'Azampay: Invalid BankName.');
 
@@ -179,6 +180,15 @@ class AzampayDisbursementTest extends CollectionsTestCase
         // Merchants never see the lookup or Azampay's reference.
         $this->signIn($this->owner);
         $this->getJson($this->url("payouts/{$payout->id}"))->assertJsonPath('data.name_check', null)->assertJsonPath('data.provider_reference', null);
+    }
+
+    public function test_name_check_with_no_account_is_an_error_status(): void
+    {
+        $payout = $this->payout();
+        $this->fake(['api-disbursement-sandbox.azampay.co.tz/api/v1/azampay/namelookup' => Http::response(['name' => '', 'status' => false, 'statusCode' => 404, 'message' => 'Account not found'], 404)]);
+
+        $this->postJson("/api/v1/admin/payouts/{$payout->id}/name-check")->assertUnprocessable()
+            ->assertJsonPath('code', 'name_check_failed')->assertJsonPath('data.name_check.ok', false);
     }
 
     public function test_callback_for_an_unknown_payout_is_kept_unmatched(): void

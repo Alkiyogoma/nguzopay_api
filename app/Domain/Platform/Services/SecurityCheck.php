@@ -30,7 +30,6 @@ class SecurityCheck
             ['SMS is sent for real', config('nguzopay.sms.driver') !== 'log', 'SMS_DRIVER=log writes sign-in codes to the log file.'],
             ['Mock provider is off', ! in_array('mock', $providers, true), 'Remove "mock" from PAYMENTS_PROVIDERS.'],
             ['Only active businesses collect', (bool) config($p.'require_active_business'), 'Set PAYMENTS_REQUIRE_ACTIVE_BUSINESS=true.'],
-            ['Azampay callbacks must be signed', ! config($p.'azampay.allow_unsigned'), 'Set AZAMPAY_ALLOW_UNSIGNED=false.'],
             ['Snippe callbacks need a timestamp', ! config($p.'snippe.accept_legacy_signature'), 'Set SNIPPE_ACCEPT_LEGACY_SIGNATURE=false: Snippe signs "{timestamp}.{body}" (replay protection).'],
             ['Webhooks cannot reach private addresses', ! config('nguzopay.webhooks.allow_private_targets'), 'Set WEBHOOKS_ALLOW_PRIVATE_TARGETS=false (it lets merchant webhooks reach internal services).'],
             ['Idle sessions sign out', (int) config('nguzopay.auth.idle_timeout_minutes') > 0, 'Set AUTH_IDLE_TIMEOUT_MINUTES (default 120).'],
@@ -41,6 +40,10 @@ class SecurityCheck
         $portalSecret = (string) config('nguzopay.portal.proxy_secret');
         if ($portalSecret !== '') {
             $checks[] = ['Portal proxy secret is long enough', strlen($portalSecret) >= 32, 'PORTAL_PROXY_SECRET lets the caller choose its IP: use at least 32 random characters (openssl rand -hex 32).'];
+        }
+
+        if (in_array('azampay', $providers, true) && ! config($p.'azampay.require_signature')) {
+            $checks[] = ['Unsigned Azampay callbacks are limited to Azampay\'s addresses', (array) config($p.'azampay.callback_ips') !== [], 'Set AZAMPAY_CALLBACK_IPS to Azampay\'s callback addresses (or AZAMPAY_REQUIRE_SIGNATURE=true once Azampay signs callbacks).'];
         }
 
         if (in_array('snippe', $providers, true)) {

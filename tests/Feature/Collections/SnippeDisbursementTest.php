@@ -152,7 +152,7 @@ class SnippeDisbursementTest extends CollectionsTestCase
         $payout = $this->payout();
         Http::fake(['api.snippe.sh/*' => Http::response(['status' => 'error', 'code' => 500, 'error_code' => 'payment_failed', 'message' => 'insufficient balance: available 5000, required 31500'], 500)]);
 
-        $this->send($payout)->assertOk()
+        $this->send($payout)->assertUnprocessable()->assertJsonPath('code', 'payout_refused')
             ->assertJsonPath('data.status', 'requested')->assertJsonPath('data.rail', null)
             ->assertJsonPath('data.rail_message', 'Snippe: insufficient balance: available 5000, required 31500. Top up the Snippe balance, then send again.');
     }

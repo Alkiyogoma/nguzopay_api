@@ -123,7 +123,8 @@ class AzampayBankCheckoutTest extends CollectionsTestCase
         $this->fake(['message' => 'Invalid OTP', 'success' => false]);
         $customer = $this->customer();
 
-        $intent = $this->bankPay(['customer_id' => $customer['id'], 'amount' => 20_000])->assertCreated()
+        $intent = $this->bankPay(['customer_id' => $customer['id'], 'amount' => 20_000])->assertUnprocessable()
+            ->assertJsonPath('code', 'payment_failed')->assertJsonPath('message', 'Azampay: Invalid OTP')
             ->assertJsonPath('data.status', 'failed')
             ->assertJsonPath('data.failure_reason', 'Azampay: Invalid OTP')->json('data');
 

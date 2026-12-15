@@ -143,6 +143,16 @@ class DeveloperPlatformTest extends CollectionsTestCase
         Http::assertSentCount(1);
     }
 
+    public function test_failed_test_event_is_an_error_status(): void
+    {
+        Http::fake([self::HOOK => Http::response('down', 500)]);
+        $id = $this->endpoint(['invoice.paid'])['data']['id'];
+
+        $this->postJson($this->url("webhook-endpoints/{$id}/test"))->assertUnprocessable()
+            ->assertJsonPath('code', 'webhook_ping_failed')->assertJsonPath('data.last_status_code', 500)
+            ->assertJsonPath('data.event_type', 'ping');
+    }
+
     public function test_webhook_urls_must_be_public_https(): void
     {
         config(['nguzopay.webhooks.allow_private_targets' => false]);

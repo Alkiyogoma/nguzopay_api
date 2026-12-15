@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
+use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Models\FeeStatement;
 use App\Domain\Billing\Pricing\RateCard;
 use App\Domain\Business\Models\Business;
@@ -64,8 +65,9 @@ class ProviderController extends Controller
 
         $row = $this->accounts->save($business, $provider, $data, $request->user());
         $view = collect($this->accounts->overview($business))->firstWhere('code', $provider);
+        $this->failIfKeysRejected($row, $view, 'Saved, but the keys did not work');
 
-        return response()->json(['data' => $view, 'test' => $row->isOwn() ? ['ok' => $row->status === 'active', 'message' => $row->test_message] : null]);
+        return response()->json(['data' => $view, 'test' => $row->isOwn() ? ['ok' => true, 'message' => $row->test_message] : null]);
     }
 
     /** Test the saved own keys again (e.g. after fixing them at the provider). */
@@ -77,10 +79,22 @@ class ProviderController extends Controller
         $this->accounts->test($row);
         $row->save();
 
-        return response()->json([
-            'data' => collect($this->accounts->overview($business))->firstWhere('code', $provider),
-            'test' => ['ok' => $row->status === 'active', 'message' => $row->test_message],
-        ]);
+        $view = collect($this->accounts->overview($business))->firstWhere('code', $provider);
+        $this->failIfKeysRejected($row, $view, 'The keys did not work');
+
+        return response()->json(['data' => $view, 'test' => ['ok' => true, 'message' => $row->test_message]]);
+    }
+
+    /** Own keys that fail the provider's test are a 422, never a 200 with ok=false. */
+    private function failIfKeysRejected(ProviderConnection $row, ?array $view, string $lead): void
+    {
+        if ($row->isOwn() && $row->status !== 'active') {
+            $reason = $row->test_message ?: 'The provider did not accept them.';
+            throw new ActionFailed("{$lead}: {$reason}", 'provider_keys_rejected', [
+                'data' => $view,
+                'test' => ['ok' => false, 'message' => $row->test_message],
+            ]);
+        }
     }
 
     /** NguzoPay's monthly fee statements for own-account payments and payouts. */

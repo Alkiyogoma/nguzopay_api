@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
+use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\MobileOperator;
@@ -55,8 +56,12 @@ class PayoutController extends Controller
 
         $repeat = ! empty($data['idempotency_key']) && $business->payouts()->where('idempotency_key', $data['idempotency_key'])->exists();
         $payout = $this->payouts->sendDirect($business, $data, $request->user(), $accounts);
+        $resource = new PayoutResource($payout->load('requestedBy'));
+        if ($payout->status === 'failed') {
+            throw new ActionFailed('The payout was refused: '.($payout->failure_reason ?: 'no reason given').'.', 'payout_refused', $resource);
+        }
 
-        return (new PayoutResource($payout->load('requestedBy')))->response()->setStatusCode($repeat ? 200 : 201);
+        return $resource->response()->setStatusCode($repeat ? 200 : 201);
     }
 
     /** A saved beneficiary (D-050) decides where the money goes; typed account fields are ignored. */

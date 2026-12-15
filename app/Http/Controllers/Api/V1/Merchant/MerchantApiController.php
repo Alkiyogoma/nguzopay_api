@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1\Merchant;
 
+use App\Domain\Collections\Enums\IntentStatus;
+use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Services\ControlNumberService;
@@ -105,8 +107,12 @@ class MerchantApiController extends Controller
         $data['metadata'] = ($data['metadata'] ?? []) + ['api_key' => $key->prefix];
 
         $intent = $intents->createBankCheckout($this->business($request), $data, $this->bankCheckout($request));
+        $resource = new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts'));
+        if ($intent->status === IntentStatus::Failed) {
+            throw new ActionFailed($intent->failure_reason ?: 'The bank declined the payment.', 'payment_failed', $resource);
+        }
 
-        return (new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts')))->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
+        return $resource->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
     }
 
     public function paymentRequest(Request $request, string $id): PaymentIntentResource

@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
+use App\Domain\Collections\Enums\IntentStatus;
+use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\MobileOperator;
@@ -77,8 +79,10 @@ class PaymentIntentController extends Controller
         $checkout = $this->bankCheckout($request);
 
         $intent = $this->intents->createBankCheckout($business, $data, $checkout, $request->user());
+        $resource = new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts'));
+        $this->failIfDeclined($intent, $resource);
 
-        return (new PaymentIntentResource($intent->load('customer', 'invoice', 'attempts')))
+        return $resource
             ->response()->setStatusCode($intent->wasRecentlyCreated ? 201 : 200);
     }
 
@@ -107,9 +111,11 @@ class PaymentIntentController extends Controller
     public function resend(Request $request, Business $business, PaymentIntent $paymentIntent): JsonResponse
     {
         $this->authorize('collect', $business);
-        $sent = $this->intents->resendPush($paymentIntent, $request->user());
+        if (! $this->intents->resendPush($paymentIntent, $request->user())) {
+            throw new ActionFailed('The provider did not accept the resend. Try again shortly.', 'provider_refused', status: 502);
+        }
 
-        return response()->json(['sent' => $sent, 'message' => $sent ? 'The prompt was sent to the payer again.' : 'The provider did not accept the resend. Try again shortly.']);
+        return response()->json(['sent' => true, 'message' => 'The prompt was sent to the payer again.']);
     }
 
     /** Sandbox only: play the payer's side for a mock-provider request. */
@@ -133,5 +139,13 @@ class PaymentIntentController extends Controller
         ], content: $webhook['body']));
 
         return new PaymentIntentResource($paymentIntent->refresh()->load('customer', 'invoice', 'attempts', 'payment'));
+    }
+
+    /** A bank debit is sent inside the request: a decline is a 422 with the request in "data". */
+    private function failIfDeclined(PaymentIntent $intent, mixed $data): void
+    {
+        if ($intent->status === IntentStatus::Failed) {
+            throw new ActionFailed($intent->failure_reason ?: 'The bank declined the payment.', 'payment_failed', $data);
+        }
     }
 }

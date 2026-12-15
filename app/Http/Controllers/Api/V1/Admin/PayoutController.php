@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Exceptions\ActionFailed;
 use App\Domain\Identity\Services\StepUp;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
@@ -35,7 +36,12 @@ class PayoutController extends Controller
     /** Azampay name lookup for the recipient's wallet. */
     public function nameCheck(Request $request, Payout $payout): PayoutResource
     {
-        return new PayoutResource($this->payouts->checkName($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
+        $payout = $this->payouts->checkName($payout, $request->user())->load('business', 'requestedBy', 'processedBy');
+        if (! ($payout->name_check['ok'] ?? false)) {
+            throw new ActionFailed($payout->name_check['message'] ?? 'No account found.', 'name_check_failed', new PayoutResource($payout));
+        }
+
+        return new PayoutResource($payout);
     }
 
     /** Send the payout through Azampay instead of by hand (D-033). */
@@ -43,7 +49,7 @@ class PayoutController extends Controller
     {
         $stepUp->confirm($request, $request->user(), 'admin.payouts.send_azampay');
 
-        return new PayoutResource($this->payouts->sendViaAzampay($payout, $request->user())->load('business', 'requestedBy', 'processedBy'));
+        return $this->sent($this->payouts->sendViaAzampay($payout, $request->user()));
     }
 
     /** Send the payout through a payout rail: Azampay (D-033) or Snippe (D-042). */
@@ -51,7 +57,7 @@ class PayoutController extends Controller
     {
         $stepUp->confirm($request, $request->user(), "admin.payouts.send_{$rail}");
 
-        return new PayoutResource($this->payouts->sendViaRail($payout, $rail, $request->user())->load('business', 'requestedBy', 'processedBy'));
+        return $this->sent($this->payouts->sendViaRail($payout, $rail, $request->user()));
     }
 
     /** Ask the payout's rail now how it ended. */
@@ -67,5 +73,19 @@ class PayoutController extends Controller
         $data = $request->validate(['reason' => ['required', 'string', 'max:255']]);
 
         return new PayoutResource($this->payouts->fail($payout, $data['reason'], $request->user())->load('business', 'requestedBy', 'processedBy'));
+    }
+
+    /**
+     * After a rail send: a refusal puts the payout back to "requested" (or "failed" for a
+     * business's own direct payout). That is a 422 with the payout in "data", not a 200.
+     */
+    private function sent(Payout $payout): PayoutResource
+    {
+        $payout->load('business', 'requestedBy', 'processedBy');
+        if (in_array($payout->status, ['requested', 'failed'], true)) {
+            throw new ActionFailed('The payout rail refused it: '.($payout->rail_message ?: $payout->failure_reason ?: 'no reason given').'.', 'payout_refused', new PayoutResource($payout));
+        }
+
+        return new PayoutResource($payout);
     }
 }

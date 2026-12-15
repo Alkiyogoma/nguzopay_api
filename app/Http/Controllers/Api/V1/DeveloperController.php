@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Developers\Jobs\DeliverWebhook;
 use App\Domain\Developers\Models\ApiRequestLog;
@@ -79,8 +80,12 @@ class DeveloperController extends Controller
         abort_unless($webhookEndpoint->enabled, 422, 'Switch the endpoint on first.');
 
         $webhookDelivery = $sender->attempt($dispatcher->ping($webhookEndpoint));
+        $data = $this->deliveryData($webhookDelivery->load('event'), withBody: true);
+        if ($webhookDelivery->status !== 'succeeded') {
+            throw new ActionFailed('Your endpoint did not accept the ping: '.($webhookDelivery->last_error ?: 'no 2xx answer').'.', 'webhook_ping_failed', $data);
+        }
 
-        return response()->json(['data' => $this->deliveryData($webhookDelivery->load('event'), withBody: true)]);
+        return response()->json(['data' => $data]);
     }
 
     public function deliveries(Request $request, Business $business, WebhookEndpoint $webhookEndpoint): JsonResponse

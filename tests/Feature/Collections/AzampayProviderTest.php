@@ -142,6 +142,33 @@ class AzampayProviderTest extends CollectionsTestCase
         $this->assertSame('failed', $this->intent()['status']);
     }
 
+    public function test_sandbox_run_reports_a_checkout_404_without_asking_for_phone_approval(): void
+    {
+        config([
+            'nguzopay.payments.azampay.auth_url' => 'https://authenticator.azampay.co.tz',
+            'nguzopay.payments.azampay.base_url' => 'https://checkout.azampay.co.tz',
+        ]);
+
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://authenticator.azampay.co.tz/AppRegistration/GenerateToken' => Http::response(['data' => ['accessToken' => 'jwt-1']]),
+            'https://checkout.azampay.co.tz/azampay/mno/checkout' => Http::response('Not Found', 404),
+        ]);
+
+        $this->artisan('nguzopay:sandbox:run', [
+            'business' => $this->business->code,
+            '--provider' => 'azampay',
+            '--phone' => '0712345678',
+            '--operator' => 'airtel',
+        ])
+            ->doesntExpectOutput('Approve the prompt on the phone now…')
+            ->expectsOutputToContain('Azampay checkout (HTTP 404): Not Found')
+            ->assertFailed();
+
+        Http::assertSentCount(2);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
     public function test_signed_callback_records_payment_with_estimated_fee(): void
     {
         $this->fakeAzampay();
@@ -175,8 +202,52 @@ class AzampayProviderTest extends CollectionsTestCase
         $this->intent();
         $attemptId = PaymentAttempt::sole()->id;
 
+        // A signature that is present must be valid.
         $this->azampayCallback($attemptId, ['amount' => '1'], signedData: 'something else')->assertStatus(401);
+        $this->assertSame(0, Payment::count());
+
+        // AZAMPAY_REQUIRE_SIGNATURE=true refuses unsigned callbacks altogether.
+        config(['nguzopay.payments.azampay.require_signature' => true]);
         $this->azampayCallback($attemptId, ['signature' => null])->assertStatus(401);
+        $this->assertSame(0, Payment::count());
+    }
+
+    public function test_unsigned_callback_is_accepted_only_from_azampay_for_an_open_request_and_its_amount(): void
+    {
+        config(['nguzopay.payments.azampay.callback_ips' => ['102.221.117.130']]);
+        $this->fakeAzampay();
+        $this->intent();
+        $attemptId = PaymentAttempt::sole()->id;
+        $from = fn (string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+
+        // Not from Azampay's address.
+        $from('203.0.113.9')->azampayCallback($attemptId, ['signature' => null])->assertStatus(401);
+        // From Azampay, but not a request of ours, or not the amount asked for.
+        $from('102.221.117.130')->azampayCallback('01JUNKNOWNATTEMPT000000000', ['signature' => null])->assertStatus(401);
+        $from('102.221.117.130')->azampayCallback($attemptId, ['signature' => null, 'amount' => '1'])->assertStatus(401);
+        $this->assertSame(0, Payment::count());
+        $this->assertSame(3, InboundEvent::where('status', 'rejected')->count());
+
+        // From Azampay, for the open request and its amount: recorded.
+        $from('102.221.117.130')->azampayCallback($attemptId, ['signature' => null])->assertOk();
+        $this->assertSame(1, Payment::count());
+        $this->assertSame('succeeded', PaymentAttempt::sole()->intent->status->value);
+        $this->assertLedgerBalanced();
+
+        // The request is closed now: a replayed or forged "success" can't pay it twice.
+        $from('102.221.117.130')->azampayCallback($attemptId, ['signature' => null, 'reference' => 'AZ-REF-2', 'externalreference' => 'AZ-EXT-2'])->assertStatus(401);
+        $this->assertSame(1, Payment::count());
+    }
+
+    public function test_unsigned_callbacks_need_an_address_list_in_production(): void
+    {
+        $this->fakeAzampay();
+        $this->intent();
+        $attemptId = PaymentAttempt::sole()->id;
+
+        $this->app['env'] = 'production';
+        $this->azampayCallback($attemptId, ['signature' => null])->assertStatus(401);
+        $this->assertStringContainsString('AZAMPAY_CALLBACK_IPS', InboundEvent::sole()->error);
         $this->assertSame(0, Payment::count());
     }
 

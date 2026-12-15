@@ -118,8 +118,11 @@ return [
             'public_key' => env('AZAMPAY_PUBLIC_KEY'),
             // Azampay's docs disagree on what the callback signature covers; see DEVELOPMENT_PLAN §4.
             'signature_fields' => array_values(array_filter(explode(',', (string) env('AZAMPAY_SIGNATURE_FIELDS', 'utilityref,externalreference,transactionstatus,operator')))),
-            // Never true in production: accepts callbacks without a signature.
-            'allow_unsigned' => (bool) env('AZAMPAY_ALLOW_UNSIGNED', false),
+            // Signed callbacks are always verified. Unsigned ones (Azampay's sandbox sends no signature)
+            // are accepted only from these addresses, for an open request and its exact amount.
+            // The list is required in production. true = refuse unsigned callbacks altogether.
+            'require_signature' => (bool) env('AZAMPAY_REQUIRE_SIGNATURE', false),
+            'callback_ips' => array_values(array_filter(array_map('trim', explode(',', (string) env('AZAMPAY_CALLBACK_IPS', ''))))),
             'timeout' => (int) env('AZAMPAY_TIMEOUT', 15),
             // Azampay's callback does not report the fee: estimate it until statements arrive (P4).
             'fee_bps' => (int) env('AZAMPAY_FEE_BPS', 0),

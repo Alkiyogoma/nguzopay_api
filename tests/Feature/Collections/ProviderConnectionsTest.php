@@ -108,7 +108,8 @@ class ProviderConnectionsTest extends CollectionsTestCase
         // A blank secret keeps the saved one; a refused key fails the test and stops new payments.
         $this->balanceStatus = 401;
         $this->putJson($this->url('providers/snippe'), ['mode' => 'own', 'confirm_password' => 'password123', 'credentials' => ['api_key' => '', 'webhook_secret' => '']])
-            ->assertOk()->assertJsonPath('test.ok', false)->assertJsonPath('test.message', 'Snippe refused this API key.')->assertJsonPath('data.active', false);
+            ->assertUnprocessable()->assertJsonPath('code', 'provider_keys_rejected')
+            ->assertJsonPath('data.test.ok', false)->assertJsonPath('data.test.message', 'Snippe refused this API key.')->assertJsonPath('data.data.active', false);
         $this->assertSame(self::OWN_KEY, $connection->refresh()->credentials['api_key']);
 
         $customer = $this->customer();

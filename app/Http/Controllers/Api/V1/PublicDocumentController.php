@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Collections\Enums\IntentStatus;
+use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Business\Models\Business;
@@ -94,6 +96,9 @@ class PublicDocumentController extends Controller
         $checkout = $this->bankCheckout($request);
 
         $intent = $intents->createBankCheckout($invoice->business, $data, $checkout);
+        if ($intent->status === IntentStatus::Failed) {
+            throw new ActionFailed($intent->failure_reason ?: 'The bank declined the payment.', 'payment_failed', $this->publicIntent($intent));
+        }
 
         return response()->json(['data' => $this->publicIntent($intent)], 201);
     }
