@@ -8,6 +8,7 @@ use App\Domain\Identity\Enums\SocialProvider;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Services\OtpService;
 use App\Domain\Identity\Services\StepUp;
+use App\Domain\Identity\Services\TrustedDeviceService;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Domain\Platform\Support\TanzaniaRegions;
@@ -27,6 +28,7 @@ class ProfileController extends Controller
         private readonly OtpService $otp,
         private readonly AuditLogger $audit,
         private readonly StepUp $stepUp,
+        private readonly TrustedDeviceService $trustedDevices,
     ) {}
 
     public function show(Request $request): UserResource
@@ -173,9 +175,10 @@ class ProfileController extends Controller
 
         $turnedOn = $data['enabled'] && ! $user->two_factor_enabled;
         $user->forceFill(['two_factor_enabled' => $data['enabled']])->save();
-        // Sessions opened before two-step was on never passed it: sign them out.
+        // Sessions and trusted devices opened before two-step was on never passed it: revoke them.
         if ($turnedOn) {
             $this->signOutOtherDevices($user);
+            $this->trustedDevices->revokeAll($user);
         }
         $this->audit->record($data['enabled'] ? 'profile.two_factor_enabled' : 'profile.two_factor_disabled', $user);
 

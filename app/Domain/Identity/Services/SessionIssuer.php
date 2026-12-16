@@ -6,6 +6,7 @@ use App\Domain\Identity\Enums\OtpPurpose;
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Platform\Services\AuditLogger;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -19,19 +20,27 @@ class SessionIssuer
     public function __construct(
         private readonly OtpService $otp,
         private readonly AuditLogger $audit,
+        private readonly TrustedDeviceService $trustedDevices,
     ) {}
 
     /**
      * @return array{two_factor_required: true, challenge: string, phone_hint: string}
-     *                                                                                 |array{token: string, expires_at: string, user: User}
+     *                                                                                 |array{token: string, expires_at: string, user: User, trusted_device_token?: string}
      */
-    public function begin(User $user, string $method, ?string $deviceName = null, ?string $ip = null): array
+    public function begin(User $user, string $method, ?string $deviceName = null, ?Request $request = null, ?string $trustedDeviceToken = null): array
     {
         if ($user->two_factor_enabled && ! $user->hasVerifiedPhone()) {
             // Fail closed: never let a missing phone quietly turn two-step sign-in into one step.
             $this->audit->record('auth.two_factor_unavailable', $user, ['method' => $method], actor: $user);
 
             throw ValidationException::withMessages(['email' => 'Two-step verification is on, but this account has no verified phone. Contact NguzoPay support.']);
+        }
+
+        // Trusted device skips the SMS second step (not the password or OAuth itself).
+        if ($user->two_factor_enabled && $this->trustedDevices->isTrusted($user, $trustedDeviceToken)) {
+            $this->audit->record('auth.two_factor_skipped_trusted_device', $user, ['method' => $method], actor: $user);
+
+            return $this->issue($user, $method.'+trusted', $deviceName);
         }
 
         if ($user->two_factor_enabled) {
@@ -43,7 +52,7 @@ class SessionIssuer
                 now()->addMinutes((int) config('nguzopay.auth.two_factor_challenge_ttl_minutes')),
             );
 
-            $this->otp->send($user->phone, OtpPurpose::TwoFactor, $user, $ip);
+            $this->otp->send($user->phone, OtpPurpose::TwoFactor, $user, $request?->ip());
             $this->audit->record('auth.two_factor_challenged', $user, ['method' => $method], actor: $user);
 
             return [
@@ -77,8 +86,8 @@ class SessionIssuer
         return ['phone_hint' => PhoneNumber::mask($user->phone)];
     }
 
-    /** @return array{token: string, expires_at: string, user: User} */
-    public function completeTwoFactor(string $challenge, string $code): array
+    /** @return array{token: string, expires_at: string, user: User, trusted_device_token: string} */
+    public function completeTwoFactor(string $challenge, string $code, ?Request $request = null): array
     {
         $key = $this->challengeKey($challenge);
         $pending = Cache::get($key);
@@ -91,7 +100,10 @@ class SessionIssuer
         $this->otp->verify($user->phone, OtpPurpose::TwoFactor, $code);
         Cache::forget($key);
 
-        return $this->issue($user, $pending['method'].'+sms', $pending['device']);
+        $session = $this->issue($user, $pending['method'].'+sms', $pending['device']);
+        $session['trusted_device_token'] = $this->trustedDevices->issue($user, $request, $pending['device']);
+
+        return $session;
     }
 
     /** @return array{token: string, expires_at: string, user: User} */

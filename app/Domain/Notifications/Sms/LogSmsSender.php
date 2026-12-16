@@ -23,6 +23,12 @@ class LogSmsSender implements SmsSender
         return $this->sent;
     }
 
+    /** Clear the in-memory log. Tests use this to assert that no new SMS is sent. */
+    public function flush(): void
+    {
+        $this->sent = [];
+    }
+
     public function lastTo(string $phone): ?string
     {
         foreach (array_reverse($this->sent) as $sms) {

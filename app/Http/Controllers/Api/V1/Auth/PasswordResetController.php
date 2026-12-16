@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Domain\Identity\Models\User;
+use App\Domain\Identity\Services\TrustedDeviceService;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,10 @@ use Illuminate\Validation\ValidationException;
 
 class PasswordResetController extends Controller
 {
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly TrustedDeviceService $trustedDevices,
+    ) {}
 
     /** Always answers the same way, so it cannot be used to find out who has an account. */
     public function forgot(Request $request): JsonResponse
@@ -43,6 +47,7 @@ class PasswordResetController extends Controller
                     'email_verified_at' => $user->email_verified_at ?? now(),
                 ])->save();
                 $user->tokens()->delete();
+                $this->trustedDevices->revokeAll($user);
                 $this->audit->record('auth.password_reset', $user, actor: $user);
             },
         );

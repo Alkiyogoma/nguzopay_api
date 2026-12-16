@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Domain\Identity\Models\User;
 use App\Domain\Identity\Services\SessionIssuer;
+use App\Domain\Identity\Services\TrustedDeviceService;
 use App\Domain\Platform\Services\AuditLogger;
 use App\Domain\Platform\Support\TanzaniaRegions;
 use App\Http\Controllers\Controller;
@@ -20,6 +21,7 @@ class PasswordAuthController extends Controller
     public function __construct(
         private readonly SessionIssuer $sessions,
         private readonly AuditLogger $audit,
+        private readonly TrustedDeviceService $trustedDevices,
     ) {}
 
     public function register(Request $request): JsonResponse
@@ -61,6 +63,7 @@ class PasswordAuthController extends Controller
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
             'device_name' => ['nullable', 'string', 'max:100'],
+            'trusted_device_token' => ['nullable', 'string', 'max:128'],
         ]);
 
         $user = User::where('email', Str::lower($data['email']))->first();
@@ -73,7 +76,13 @@ class PasswordAuthController extends Controller
             throw ValidationException::withMessages(['email' => 'These credentials do not match our records.']);
         }
 
-        return $this->sessionResponse($this->sessions->begin($user, 'password', $data['device_name'] ?? null, $request->ip()));
+        return $this->sessionResponse($this->sessions->begin(
+            $user,
+            'password',
+            $data['device_name'] ?? null,
+            $request,
+            $data['trusted_device_token'] ?? null,
+        ));
     }
 
     private static function dummyHash(): string
@@ -92,8 +101,10 @@ class PasswordAuthController extends Controller
 
     public function logoutEverywhere(Request $request): JsonResponse
     {
-        $request->user()->tokens()->delete();
-        $this->audit->record('auth.logout_all', $request->user());
+        $user = $request->user();
+        $user->tokens()->delete();
+        $this->trustedDevices->revokeAll($user);
+        $this->audit->record('auth.logout_all', $user);
 
         return response()->json(['message' => 'Signed out on every device.']);
     }

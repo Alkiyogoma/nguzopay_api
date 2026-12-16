@@ -57,6 +57,7 @@ class SocialAuthController extends Controller
         $data = $request->validate([
             'code' => ['required', 'string'],
             'device_name' => ['nullable', 'string', 'max:100'],
+            'trusted_device_token' => ['nullable', 'string', 'max:128'],
         ]);
 
         $user = $this->social->exchange($data['code']);
@@ -65,6 +66,12 @@ class SocialAuthController extends Controller
             throw ValidationException::withMessages(['code' => 'This sign-in link has expired. Try again.']);
         }
 
-        return $this->sessionResponse($this->sessions->begin($user, 'oauth', $data['device_name'] ?? null, $request->ip()));
+        return $this->sessionResponse($this->sessions->begin(
+            $user,
+            'oauth',
+            $data['device_name'] ?? null,
+            $request,
+            $data['trusted_device_token'] ?? null,
+        ));
     }
 }

@@ -28,6 +28,9 @@ return [
         // Wrong password/SMS confirmations before sensitive actions are paused (D-035).
         'step_up_max_attempts' => 5,
         'step_up_decay_minutes' => 15,
+        // After a successful OTP we remember the device for this long; later logins
+        // on the same device skip the OTP until it lapses. 0 turns the feature off.
+        'trusted_device_ttl_hours' => (int) env('AUTH_TRUSTED_DEVICE_TTL_HOURS', 24),
     ],
 
     'otp' => [

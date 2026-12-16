@@ -69,11 +69,17 @@ abstract class Controller
             return response()->json($result, 202);
         }
 
-        return response()->json([
+        $payload = [
             'token' => $result['token'],
             'token_type' => 'Bearer',
             'expires_at' => $result['expires_at'],
             'user' => new UserResource($result['user']),
-        ], $status);
+        ];
+        if (! empty($result['trusted_device_token'])) {
+            $payload['trusted_device_token'] = $result['trusted_device_token'];
+            $payload['trusted_device_expires_in'] = (int) config('nguzopay.auth.trusted_device_ttl_hours', 24) * 3600;
+        }
+
+        return response()->json($payload, $status);
     }
 }
