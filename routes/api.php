@@ -93,10 +93,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
     // Provider callbacks (signature-verified, no user session).
     Route::post('webhooks/{provider}', WebhookController::class)
-        ->whereIn('provider', ['mock', 'snippe', 'azampay', 'selcom'])->middleware('throttle:webhooks')->name('webhooks');
+        ->whereIn('provider', ['mock', 'snippe', 'azampay', 'selcom', 'gofreshpay', 'gofreshpay_card'])->middleware('throttle:webhooks')->name('webhooks');
     // A business's own provider account (D-043): the token picks the account and its webhook secret.
     Route::post('webhooks/{provider}/{token}', WebhookController::class)
-        ->whereIn('provider', ['snippe', 'azampay', 'selcom'])->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.own');
+        ->whereIn('provider', ['snippe', 'azampay', 'selcom', 'gofreshpay', 'gofreshpay_card'])->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.own');
+
+    // GoFreshPay hosted-checkout return URL (D-050). The payer lands here after card auth; the webhook
+    // is the source of truth — this is informational only and redirects to the portal receipt page.
+    Route::get('webhooks/gofreshpay_card/return', \App\Http\Controllers\Api\V1\GoFreshPayCardReturnController::class)
+        ->middleware('throttle:webhooks')->name('webhooks.gofreshpay_card.return');
 
     // Azampay disbursement callback (unsigned; payouts settle from Azampay's status endpoint, D-033).
     Route::post('webhooks/azampay-disburse', DisbursementCallbackController::class)->middleware('throttle:webhooks')->name('webhooks.azampay-disburse');

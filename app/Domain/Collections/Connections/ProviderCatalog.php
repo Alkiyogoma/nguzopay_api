@@ -54,6 +54,33 @@ final class ProviderCatalog
                 ['key' => 'disbursement.source_account', 'label' => 'Payout wallet number', 'secret' => false, 'required' => false, 'payouts' => true],
             ],
         ],
+        'gofreshpay' => [
+            'name' => 'GoFreshPay Mobile Money',
+            'kind' => 'mobile_money',
+            'summary' => 'DRC: M-Pesa, Orange, Airtel, Afrimoney (CDF/USD)',
+            'own' => true,
+            'payouts' => true,
+            'fields' => [
+                ['key' => 'mm_merchant_id', 'label' => 'MM merchant ID', 'secret' => false, 'required' => true],
+                ['key' => 'mm_merchant_secrete', 'label' => 'MM merchant secret', 'secret' => true, 'required' => true],
+                ['key' => 'mm_aes_key', 'label' => 'Encrypted-callback AES key (optional)', 'secret' => true, 'required' => false],
+                ['key' => 'mm_hmac_key', 'label' => 'Encrypted-callback HMAC key (optional)', 'secret' => true, 'required' => false],
+                ['key' => 'fallback_email', 'label' => 'Fallback email for customers', 'secret' => false, 'required' => false],
+            ],
+        ],
+        'gofreshpay_card' => [
+            'name' => 'GoFreshPay Card',
+            'kind' => 'card',
+            'summary' => 'DRC: Visa, MasterCard with 3DS, hosted checkout (USD/CDF)',
+            'own' => true,
+            'payouts' => false,
+            'fields' => [
+                ['key' => 'card_api_key', 'label' => 'Card API key', 'secret' => true, 'required' => true],
+                ['key' => 'card_api_secret', 'label' => 'Card API secret (HMAC)', 'secret' => true, 'required' => true],
+                ['key' => 'card_callback_secret', 'label' => 'Card webhook secret', 'secret' => true, 'required' => true],
+                ['key' => 'card_base_url', 'label' => 'Card base URL (sandbox vs prod)', 'secret' => false, 'required' => false],
+            ],
+        ],
         'crdb' => [
             'name' => 'CRDB Bank',
             'kind' => 'bank',
@@ -81,7 +108,10 @@ final class ProviderCatalog
     ];
 
     /** Providers that send a mobile-money prompt. */
-    public const MOBILE = ['snippe', 'selcom', 'azampay', 'mock'];
+    public const MOBILE = ['snippe', 'selcom', 'azampay', 'gofreshpay', 'mock'];
+
+    /** Providers that run a hosted card checkout (payer is redirected). */
+    public const HOSTED_CARD = ['gofreshpay_card'];
 
     public static function get(string $code): ?array
     {

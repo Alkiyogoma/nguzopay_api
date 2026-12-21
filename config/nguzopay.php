@@ -198,6 +198,59 @@ return [
         ],
 
         /*
+        | GoFreshPay / Moko Afrika — DRC (D-050). Two surfaces with different
+        | auth and base URLs:
+        |   MM:   POST https://api.gofreshpay.com/api/v1/gateway, body-based auth
+        |         (merchant_id + merchant_secrete), action = debit/credit/verify,
+        |         currency CDF or USD, phone format 243XXXXXXXXX.
+        |   Card: POST https://uc.card.gofreshpay.com/api/v1/payment/orders,
+        |         HMAC-SHA256 over "body + X-Timestamp" with api_secret, hosted
+        |         checkout, redirect to data.links, 3DS at Cybersource, webhook
+        |         signed X-FreshPay-Signature: t=UNIX,v1=HEX with callback_secret.
+        | Webhook is centralised at /api/v1/webhooks/gofreshpay (MM, plain or
+        | AES-128-CBC+HMAC-SHA256 when aes_key / hmac_key are set) and
+        | /api/v1/webhooks/gofreshpay-card (card). Per-business accounts (D-043)
+        | add /{token} suffixes and override the settings below.
+        */
+        'gofreshpay' => [
+            'mm_base_url' => env('GOFRESHPAY_MM_BASE_URL', 'https://api.gofreshpay.com'),
+            'card_base_url' => env('GOFRESHPAY_CARD_BASE_URL', 'https://uc-test.card.gofreshpay.com'),
+            // MM body-auth credentials. Spelling "merchant_secrete" is intentional (the field name on their side).
+            'mm_merchant_id' => env('GOFRESHPAY_MM_MERCHANT_ID'),
+            'mm_merchant_secrete' => env('GOFRESHPAY_MM_MERCHANT_SECRETE'),
+            // Card HMAC credentials.
+            'card_api_key' => env('GOFRESHPAY_CARD_API_KEY'),
+            'card_api_secret' => env('GOFRESHPAY_CARD_API_SECRET'),
+            'card_callback_secret' => env('GOFRESHPAY_CARD_CALLBACK_SECRET'),
+            // Opt-in encrypted MM callbacks (AES-128-CBC with IV == key, signed HMAC-SHA256 over the base64 body).
+            // Both must be set for the webhook to be decrypted; otherwise plain JSON is accepted.
+            'mm_aes_key' => env('GOFRESHPAY_MM_AES_KEY'),
+            'mm_hmac_key' => env('GOFRESHPAY_MM_HMAC_KEY'),
+            'timeout' => (int) env('GOFRESHPAY_TIMEOUT', 20),
+            // Fallback for customers with no email (GoFreshPay requires email on every call).
+            'fallback_email' => env('GOFRESHPAY_FALLBACK_EMAIL'),
+            // Which currencies and MM operators this account supports (declared, not detected).
+            'currencies' => array_values(array_filter(explode(',', (string) env('GOFRESHPAY_CURRENCIES', 'CDF,USD')))),
+            'operators' => array_values(array_filter(explode(',', (string) env('GOFRESHPAY_OPERATORS', 'mpesa,orange,airtel,afrimoney')))),
+            // Payouts (credit action). Off by default — merchants opt in.
+            'payouts_enabled' => (bool) env('GOFRESHPAY_PAYOUTS_ENABLED', false),
+            // The MM webhook signature window; Moko retries up to 5 times, so we hold a wide tolerance.
+            'webhook_tolerance_seconds' => (int) env('GOFRESHPAY_WEBHOOK_TOLERANCE', 600),
+            // Card webhook replay window (unix seconds, matches Moko's docs guidance).
+            'card_webhook_tolerance_seconds' => (int) env('GOFRESHPAY_CARD_WEBHOOK_TOLERANCE', 300),
+            // Minimum amounts set by Moko (card side): USD 1.00, CDF 500.00. Expressed in minor units (cents / centimes).
+            'card_min_amount' => [
+                'USD' => (int) env('GOFRESHPAY_CARD_MIN_USD_CENTS', 100),
+                'CDF' => (int) env('GOFRESHPAY_CARD_MIN_CDF_CENTIMES', 50000),
+            ],
+            // MM has no documented floor; keep a conservative one per currency (minor units).
+            'mm_min_amount' => [
+                'CDF' => (int) env('GOFRESHPAY_MM_MIN_CDF', 100),
+                'USD' => (int) env('GOFRESHPAY_MM_MIN_USD', 100),
+            ],
+        ],
+
+        /*
         | CRDB "standard bills" biller: CRDB calls us over the VPN to verify a
         | control number and to post the payment. Requests are signed by CRDB
         | (SHA256withRSA); CRDB shares only its public key (.pem).

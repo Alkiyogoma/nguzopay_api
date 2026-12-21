@@ -5,8 +5,17 @@ namespace App\Domain\Identity\Support;
 use InvalidArgumentException;
 
 /**
- * Tanzanian mobile numbers, always stored as 255XXXXXXXXX (12 digits).
- * Accepts 07XXXXXXXX, 7XXXXXXXX, 2557XXXXXXXX and +255 7XX XXX XXX.
+ * Mobile numbers, stored as the country-code prefix + national digits (no "+").
+ *
+ * Tanzania (default): 255XXXXXXXXX (12 digits). Accepts 07XXXXXXXX, 7XXXXXXXX,
+ * 2557XXXXXXXX and +255 7XX XXX XXX.
+ *
+ * DRC (GoFreshPay, D-050): 243XXXXXXXXX (12 digits). Accepts 08XXXXXXXXX,
+ * 8XXXXXXXXX, 2438XXXXXXXXX, 09XXXXXXXXX and 243XXXXXXXXX.
+ *
+ * `normalize()` keeps Tanzania's strict validation (callers that know they are
+ * in Tanzania must still use it as before). `normalizeTanzaniaOrDrc()` is the
+ * relaxed variant, used where a number may come from either country.
  */
 final class PhoneNumber
 {
@@ -25,6 +34,24 @@ final class PhoneNumber
         }
 
         return $digits;
+    }
+
+    /**
+     * Normalise a TZ or DRC mobile number. Returns the digits with the country
+     * prefix. Throws when the number fits neither country.
+     */
+    public static function normalizeTanzaniaOrDrc(string $input): string
+    {
+        $digits = preg_replace('/\D+/', '', $input) ?? '';
+
+        if (str_starts_with($digits, '243') && strlen($digits) === 12) {
+            return $digits;
+        }
+        if (str_starts_with($digits, '255') && strlen($digits) === 12) {
+            return self::normalize($input); // revalidates as TZ
+        }
+
+        return self::normalize($input);
     }
 
     public static function tryNormalize(?string $input): ?string

@@ -14,6 +14,8 @@ class ProviderRegistry
         'snippe' => SnippeProvider::class,
         'azampay' => AzampayProvider::class,
         'selcom' => SelcomProvider::class,
+        'gofreshpay' => GoFreshPayProvider::class,
+        'gofreshpay_card' => GoFreshPayCardProvider::class,
     ];
 
     public function __construct(private readonly Container $app) {}
