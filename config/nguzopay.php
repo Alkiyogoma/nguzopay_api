@@ -19,7 +19,7 @@ return [
 
     'auth' => [
         // Lifetime of a portal API token, in minutes (Sanctum expiration).
-        'token_ttl_minutes' => (int) env('AUTH_TOKEN_TTL_MINUTES', 60 * 24 * 7),
+        'token_ttl_minutes' => (int) env('AUTH_TOKEN_TTL_MINUTES', 60),
         'two_factor_challenge_ttl_minutes' => 10,
         'oauth_state_ttl_minutes' => 10,
         'oauth_exchange_ttl_seconds' => 120,
@@ -337,7 +337,15 @@ return [
     ],
 
     // Withdrawals (D-027): paid by NGUZO finance until the payout rails (P3).
+    'security' => [
+        'burst' => max(2, (int) env('SECURITY_HOURLY_BURST', 5)),
+        'alert_failures' => max(1, (int) env('SECURITY_ALERT_FAILURES', 5)),
+        'failure_weight' => max(1, (int) env('SECURITY_FAILURE_WEIGHT', 10)),
+    ],
     'payouts' => [
+        'maximum' => (int) env('PAYOUT_MAX_TZS', 10000000000),
+        'review_at' => (int) env('PAYOUT_REVIEW_TZS', 5000000),
+        'cooldown' => (int) env('BENEFICIARY_COOLDOWN_MINUTES', 0),
         'min_amount' => (int) env('PAYOUT_MIN_AMOUNT', 1000),
         'fee_fixed' => (int) env('PAYOUT_FEE_FIXED', 0),
         // Withdrawal fee by the NguzoPay-account provider that pays it (D-044); the cheapest that can pay wins.

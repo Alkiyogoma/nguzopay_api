@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\BusinessController;
 use App\Http\Controllers\Api\V1\Collections;
 use App\Http\Controllers\Api\V1\DeveloperController;
 use App\Http\Controllers\Api\V1\DisbursementCallbackController;
+use App\Http\Controllers\Api\V1\GoFreshPayCardReturnController;
 use App\Http\Controllers\Api\V1\KycController;
 use App\Http\Controllers\Api\V1\Merchant\MerchantApiController;
 use App\Http\Controllers\Api\V1\MetaController;
@@ -20,9 +21,11 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\PricingController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\PublicDocumentController;
+use App\Http\Controllers\Api\V1\SelcomPayoutWebhookController;
 use App\Http\Controllers\Api\V1\SnippePayoutWebhookController;
 use App\Http\Controllers\Api\V1\StaffController;
 use App\Http\Controllers\Api\V1\WebhookController;
+use App\Http\Middleware\EnsureActiveAccount;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -81,7 +84,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
             ->middleware(['signed', 'throttle:6,1'])->name('verification.verify');
 
-        Route::middleware('auth:sanctum')->group(function () {
+        Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
             Route::post('logout', [PasswordAuthController::class, 'logout'])->name('logout');
             Route::post('logout-all', [PasswordAuthController::class, 'logoutEverywhere'])->name('logout-all');
             Route::post('email/verification-notification', [EmailVerificationController::class, 'resend'])
@@ -100,7 +103,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
 
     // GoFreshPay hosted-checkout return URL (D-050). The payer lands here after card auth; the webhook
     // is the source of truth — this is informational only and redirects to the portal receipt page.
-    Route::get('webhooks/gofreshpay_card/return', \App\Http\Controllers\Api\V1\GoFreshPayCardReturnController::class)
+    Route::get('webhooks/gofreshpay_card/return', GoFreshPayCardReturnController::class)
         ->middleware('throttle:webhooks')->name('webhooks.gofreshpay_card.return');
 
     // Azampay disbursement callback (unsigned; payouts settle from Azampay's status endpoint, D-033).
@@ -111,8 +114,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('webhooks/snippe-payouts/{token}', SnippePayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.snippe-payouts.own');
 
     // Selcom payout events (unsigned; payouts settle from Selcom's status endpoint, P3).
-    Route::post('webhooks/selcom-payouts', \App\Http\Controllers\Api\V1\SelcomPayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.selcom-payouts');
-    Route::post('webhooks/selcom-payouts/{token}', \App\Http\Controllers\Api\V1\SelcomPayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.selcom-payouts.own');
+    Route::post('webhooks/selcom-payouts', SelcomPayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.selcom-payouts');
+    Route::post('webhooks/selcom-payouts/{token}', SelcomPayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.selcom-payouts.own');
 
     // Bank billers (CRDB standard bills). One URL serves verification and payment;
     // /verify and /payment are aliases for banks that want two URLs.
@@ -139,7 +142,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
     // Public invitation preview (the invite page shows it before sign-in).
     Route::get('invitations/{token}', [StaffController::class, 'preview'])->middleware('throttle:30,1')->name('invitations.preview');
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', EnsureActiveAccount::class])->group(function () {
         // ── Profile ──────────────────────────────────────────────────
         Route::prefix('me')->name('me.')->controller(ProfileController::class)->group(function () {
             Route::get('/', 'show')->name('show');
@@ -294,7 +297,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         // ── NGUZO back-office ────────────────────────────────────────
-        Route::prefix('admin')->name('admin.')->middleware('platform.admin')->group(function () {
+        Route::prefix('admin')->name('admin.')->middleware(['platform.admin', 'two-factor'])->group(function () {
+            Route::get('security', [Admin\SecurityController::class, 'index'])->middleware('throttle:30,1')->name('security.index');
+            Route::post('security', [Admin\SecurityController::class, 'control'])->middleware('throttle:10,1')->name('security.control');
             Route::get('dashboard', Admin\DashboardController::class)->name('dashboard');
             Route::get('analytics', Admin\AnalyticsController::class)->name('analytics');
             Route::get('overview', [Admin\AnalyticsController::class, 'overview'])->name('overview');

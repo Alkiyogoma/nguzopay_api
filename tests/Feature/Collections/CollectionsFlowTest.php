@@ -75,6 +75,15 @@ class CollectionsFlowTest extends CollectionsTestCase
             ->assertJsonPath('data.unsettled_count', 2);
     }
 
+    public function test_mismatched_amount_is_held_without_ledger_credit(): void
+    {
+        $intent = $this->requestPayment(['customer_id' => $this->customer()['id'], 'amount' => 20000])->json('data');
+        $this->simulate($intent['id'], 'success', 19000);
+        $this->assertSame('needs_review', InboundEvent::sole()->status);
+        $this->assertSame(0, Payment::count());
+        $this->assertDatabaseCount('ledger_lines', 0);
+    }
+
     public function test_webhooks_are_deduplicated_and_forged_ones_cannot_block_the_real_one(): void
     {
         $customer = $this->customer();

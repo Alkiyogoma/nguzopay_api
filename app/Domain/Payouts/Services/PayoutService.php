@@ -2,6 +2,7 @@
 
 namespace App\Domain\Payouts\Services;
 
+use App\Domain\Business\Enums\BusinessStatus;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Connections\ProviderConnection;
@@ -70,10 +71,34 @@ class PayoutService
         ];
     }
 
+    private function replay(Payout $prior, array $data, User $actor): Payout
+    {
+        $destination = $this->destination($data);
+        if ($prior->requested_by !== $actor->id || (int) $prior->amount !== (int) $data['amount']
+            || $prior->kind !== (isset($data['provider']) ? 'direct' : 'withdrawal')
+            || (isset($data['provider']) && $prior->connection?->provider !== $data['provider'])
+            || collect($destination)->contains(fn ($value, $key) => $prior->{$key} !== $value)) {
+            throw ValidationException::withMessages(['idempotency_key' => 'This key already identifies a different payout.']);
+        }
+
+        return $prior;
+    }
+
+    private function ensureOpen(Business $business, ?int $amount = null): void
+    {
+        $paused = DB::table('security_controls')->where('name', 'payout_pause')->value('enabled');
+        if ($paused === null || $paused || $business->status !== BusinessStatus::Active) {
+            throw ValidationException::withMessages(['business' => 'Payouts are unavailable for this business.']);
+        }
+        if ($amount !== null && ($amount <= 0 || $amount > config('nguzopay.payouts.maximum'))) {
+            throw ValidationException::withMessages(['amount' => 'Outside the permitted withdrawal range.']);
+        }
+    }
+
     public function request(Business $business, array $data, User $actor): Payout
     {
         if (! empty($data['idempotency_key']) && ($existing = $business->payouts()->where('idempotency_key', $data['idempotency_key'])->first())) {
-            return $existing;
+            return $this->replay($existing, $data, $actor);
         }
         if (! $business->canCollect()) {
             throw ValidationException::withMessages(['business' => 'Withdrawals open once NguzoPay has verified this business.']);
@@ -83,7 +108,11 @@ class PayoutService
 
         return DB::transaction(function () use ($business, $data, $actor, $destination) {
             // Serialise withdrawals per business so two requests can't both spend the same balance.
-            Business::whereKey($business->id)->lockForUpdate()->first();
+            $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+            $this->ensureOpen($business, (int) $data['amount']);
+            if (! empty($data['idempotency_key']) && ($prior = $business->payouts()->where('idempotency_key', $data['idempotency_key'])->first())) {
+                return $this->replay($prior, $data, $actor);
+            }
             $balance = $this->balance($business);
             $balance['fee'] = $this->feeFor($business, $destination);
             $amount = (int) $data['amount'];
@@ -123,9 +152,13 @@ class PayoutService
     public function sendDirect(Business $business, array $data, User $actor, ProviderAccounts $accounts): Payout
     {
         if (! empty($data['idempotency_key']) && ($existing = $business->payouts()->where('idempotency_key', $data['idempotency_key'])->first())) {
-            return $existing;
+            return $this->replay($existing, $data, $actor);
         }
 
+        $this->ensureOpen($business, (int) $data['amount']);
+        if ((int) $data['amount'] >= config('nguzopay.payouts.review_at')) {
+            throw ValidationException::withMessages(['amount' => 'Direct payouts above the review threshold are disabled.']);
+        }
         $code = (string) $data['provider'];
         $connection = $accounts->active($business, $code);
         if (! $connection?->isOwn() || ! $connection->payouts_enabled) {
@@ -133,7 +166,7 @@ class PayoutService
         }
 
         $destination = $this->destination($data);
-        $payout = $business->payouts()->create($destination + [
+        $values = $destination + [
             'kind' => 'direct',
             'reference' => $this->reference(),
             'amount' => (int) $data['amount'],
@@ -144,7 +177,13 @@ class PayoutService
             'idempotency_key' => $data['idempotency_key'] ?? null,
             'beneficiary_id' => $data['beneficiary_id'] ?? null,
             'requested_by' => $actor->id,
-        ]);
+        ];
+        $payout = isset($data['idempotency_key'])
+            ? $business->payouts()->createOrFirst(['idempotency_key' => $data['idempotency_key']], $values)
+            : $business->payouts()->create($values);
+        if (! $payout->wasRecentlyCreated) {
+            return $this->replay($payout, $data, $actor);
+        }
         $this->audit->record('payout.requested', $payout, [
             'reference' => $payout->reference, 'amount' => $payout->amount, 'kind' => 'direct', 'provider' => $code, 'account' => $payout->maskedAccount(),
         ], actor: $actor, business: $business);
@@ -199,6 +238,7 @@ class PayoutService
                 return Payout::where('settlement_id', $settlement->id)->first();
             }
 
+            $this->ensureOpen($business);
             $account = $business->settlementAccount;
             if (! $account) {
                 $this->audit->record('settlement.no_account', $settlement, ['net_amount' => $settlement->net_amount], business: $business);
@@ -309,6 +349,14 @@ class PayoutService
     {
         return DB::transaction(function () use ($payout, $from, $to, $actor, $action, $extra) {
             $payout = Payout::whereKey($payout->id)->lockForUpdate()->firstOrFail();
+            // Never obstruct status reconciliation for funds already dispatched.
+            if ($actor && in_array($to, ['processing', 'completed'], true)) {
+                $this->ensureOpen($payout->business, $payout->amount);
+                if ($payout->amount >= config('nguzopay.payouts.review_at')
+                    && (! $actor->is_platform_admin || $payout->requested_by === $actor->id)) {
+                    throw ValidationException::withMessages(['payout' => 'A different administrator must approve this payout.']);
+                }
+            }
             if (! in_array($payout->status, $from, true)) {
                 throw ValidationException::withMessages(['status' => "This withdrawal is {$payout->status} and can't be changed that way."]);
             }

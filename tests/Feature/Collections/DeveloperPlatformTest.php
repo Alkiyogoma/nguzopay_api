@@ -28,7 +28,8 @@ class DeveloperPlatformTest extends CollectionsTestCase
         parent::setUp();
         config(['nguzopay.webhooks.allow_private_targets' => true]);
         // Webhooks, keys and payouts need two-step verification on the account.
-        $this->owner->forceFill(['two_factor_enabled' => true])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
     }
 
     /**

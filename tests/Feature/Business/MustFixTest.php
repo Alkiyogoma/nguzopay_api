@@ -20,7 +20,6 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /** The three fixes from the post-P0 review: queued delivery, enforced 2FA, unique TINs. */
@@ -103,7 +102,7 @@ class MustFixTest extends TestCase
         $business = Business::factory()->create(['status' => BusinessStatus::Submitted]);
         $this->signIn(User::factory()->admin()->create());
 
-        $this->getJson("/api/v1/admin/businesses/{$business->id}")->assertOk();
+        $this->getJson("/api/v1/admin/businesses/{$business->id}")->assertForbidden();
         $this->postJson("/api/v1/admin/businesses/{$business->id}/recommend", ['decision' => 'approve'])
             ->assertForbidden()->assertJsonPath('code', 'two_factor_required');
     }
@@ -167,7 +166,7 @@ class MustFixTest extends TestCase
         $applicant = Business::factory()->create(['tin' => '555555555', 'registration_number' => 'R-1', 'status' => BusinessStatus::Submitted]);
         Business::factory()->create(['tin' => '999999999', 'registration_number' => 'R-9']);
 
-        Sanctum::actingAs(User::factory()->admin()->create());
+        $this->signIn(User::factory()->admin()->withTwoFactor()->create());
 
         $this->getJson("/api/v1/admin/businesses/{$applicant->id}")
             ->assertOk()

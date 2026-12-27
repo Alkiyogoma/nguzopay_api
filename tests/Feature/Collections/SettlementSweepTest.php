@@ -15,7 +15,8 @@ class SettlementSweepTest extends CollectionsTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
         config(['nguzopay.settlement.cutoff' => '15:00']);
         Carbon::setTestNow(Carbon::parse('2026-12-01 09:00', 'Africa/Dar_es_Salaam'));
     }

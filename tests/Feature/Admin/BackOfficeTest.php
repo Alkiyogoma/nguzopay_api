@@ -19,7 +19,7 @@ class BackOfficeTest extends TestCase
         $this->signIn();
         $this->getJson('/api/v1/admin/dashboard')->assertForbidden();
 
-        $this->signIn(User::factory()->admin()->create());
+        $this->signIn(User::factory()->admin()->withTwoFactor()->create());
         $this->getJson('/api/v1/admin/dashboard')->assertOk()->assertJsonStructure(['businesses', 'kyc_queue', 'users']);
         $this->getJson('/api/v1/admin/users')->assertOk();
         $this->getJson('/api/v1/admin/audit-logs')->assertOk();
@@ -53,7 +53,7 @@ class BackOfficeTest extends TestCase
 
     public function test_console_command_grants_admin(): void
     {
-        $user = User::factory()->create(['email' => 'ops@nguzo.co.tz']);
+        $user = User::factory()->withTwoFactor()->create(['email' => 'ops@nguzo.co.tz']);
 
         $this->artisan('nguzopay:admin', ['email' => 'ops@nguzo.co.tz'])->assertSuccessful();
         $this->assertTrue($user->fresh()->is_platform_admin);

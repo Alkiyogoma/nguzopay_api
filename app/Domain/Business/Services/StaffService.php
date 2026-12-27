@@ -140,8 +140,8 @@ class StaffService
         $dirty = $member->getDirty();
         $member->save();
 
-        if ($member->status === MemberStatus::Suspended) {
-            $this->revokeTokensIfNoActiveMembership($member->user);
+        if (array_intersect(['role', 'status'], array_keys($dirty))) {
+            $member->user->revokeAccess();
         }
 
         $this->audit->record('staff.updated', $member, ['changes' => array_map(fn ($v) => $v instanceof \BackedEnum ? $v->value : $v, $dirty)], actor: $actor, business: $business);
@@ -153,6 +153,7 @@ class StaffService
     {
         $this->assertCanManage($member->business, $actor, $member);
 
+        $member->user->revokeAccess();
         $member->delete();
         $this->audit->record('staff.removed', $member, ['user_id' => $member->user_id, 'role' => $member->role->value], actor: $actor, business: $member->business);
     }
@@ -196,14 +197,6 @@ class StaffService
                 "{$business->displayName()} amekualika kujiunga na timu yao kwenye NguzoPay. Fungua: {$url}",
                 'staff.invitation',
             );
-        }
-    }
-
-    /** A suspended member keeps tokens only if they still have another active team. */
-    private function revokeTokensIfNoActiveMembership(User $user): void
-    {
-        if (! $user->memberships()->where('status', MemberStatus::Active)->exists() && ! $user->is_platform_admin) {
-            $user->tokens()->delete();
         }
     }
 }

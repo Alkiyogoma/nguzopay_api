@@ -16,7 +16,7 @@ class IntegrationStatusTest extends CollectionsTestCase
 
         $this->getJson('/api/v1/admin/integrations')->assertForbidden();
 
-        $this->signIn(User::factory()->admin()->create());
+        $this->signIn(User::factory()->admin()->withTwoFactor()->create());
         $response = $this->getJson('/api/v1/admin/integrations')->assertOk();
         $rows = collect($response->json('data'))->keyBy('key');
 

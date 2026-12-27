@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
-use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\MobileOperator;
@@ -11,6 +10,7 @@ use App\Domain\Identity\Services\StepUp;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
 use App\Domain\Payouts\Services\PayoutService;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PayoutResource;
 use Illuminate\Http\JsonResponse;
@@ -50,8 +50,10 @@ class PayoutController extends Controller
             'narration' => ['nullable', 'string', 'max:140'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
-        $data = $this->withBeneficiary($business, $data);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        validator($data, ['idempotency_key' => [app()->isProduction() ? 'required' : 'nullable', 'string', 'max:64', 'not_in:0']])->validate();
+        $data = $this->withBeneficiary($business, $data);
+
         $stepUp->confirm($request, $request->user(), 'payouts.direct');
 
         $repeat = ! empty($data['idempotency_key']) && $business->payouts()->where('idempotency_key', $data['idempotency_key'])->exists();
@@ -79,6 +81,11 @@ class PayoutController extends Controller
             throw ValidationException::withMessages(['beneficiary_id' => 'Choose one of your saved beneficiaries.']);
         }
 
+        $minutes = (int) config('nguzopay.payouts.cooldown');
+        if ($minutes > 0 && $b->updated_at->gt(now()->subMinutes($minutes))) {
+            throw ValidationException::withMessages(['beneficiary_id' => 'This beneficiary is still in the waiting period.']);
+        }
+
         return $b->payoutData() + $data;
     }
 
@@ -104,8 +111,10 @@ class PayoutController extends Controller
             'narration' => ['nullable', 'string', 'max:140'],
             'idempotency_key' => ['nullable', 'string', 'max:64'],
         ]);
-        $data = $this->withBeneficiary($business, $data);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
+        validator($data, ['idempotency_key' => [app()->isProduction() ? 'required' : 'nullable', 'string', 'max:64', 'not_in:0']])->validate();
+        $data = $this->withBeneficiary($business, $data);
+
         $stepUp->confirm($request, $request->user(), 'payouts.request');
 
         $payout = $this->payouts->request($business, $data, $request->user());

@@ -79,7 +79,7 @@ class StaffTest extends TestCase
         $this->postJson("/api/v1/businesses/{$business->id}/invitations", ['email' => 'x@school.tz', 'role' => 'viewer']);
 
         Sanctum::actingAs(User::factory()->unverified()->create(['email' => 'x@school.tz']));
-        $this->postJson("/api/v1/invitations/{$this->inviteToken()}/accept")->assertUnprocessable();
+        $this->postJson("/api/v1/invitations/{$this->inviteToken()}/accept")->assertForbidden();
     }
 
     public function test_role_hierarchy_is_enforced(): void

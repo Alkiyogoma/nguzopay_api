@@ -23,7 +23,13 @@ class MakePlatformAdminCommand extends Command
         }
 
         $grant = ! $this->option('revoke');
+        if ($grant && (! $user->hasVerifiedEmail() || ! $user->two_factor_enabled || ! $user->hasVerifiedPhone() || $user->suspended_at)) {
+            $this->error('Verify email and enable two-step verification before granting access.');
+
+            return self::FAILURE;
+        }
         $user->forceFill(['is_platform_admin' => $grant])->save();
+        $user->revokeAccess();
         $audit->record($grant ? 'platform.admin_granted' : 'platform.admin_revoked', $user, ['via' => 'console']);
 
         $this->info(($grant ? 'Granted' : 'Revoked')." platform admin for {$user->email}.");

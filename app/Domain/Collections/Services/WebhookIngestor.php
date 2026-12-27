@@ -29,10 +29,20 @@ class WebhookIngestor
         // A business's own account has its own URL and its own webhook secret (D-043).
         $adapter = $this->providers->for($provider, $connection);
         $connectionId = $connection?->id;
-        $payload = Arr::except(json_decode($request->getContent(), true) ?: $request->all(), self::REDACT);
+        if (strlen($request->getContent()) > 262144) {
+            return ['status' => 'rejected', 'http' => 413];
+        }
+        $body = json_decode($request->getContent(), true);
+        if ($request->isJson() && (! is_array($body) || array_is_list($body))) {
+            return ['status' => 'rejected', 'http' => 400];
+        }
+        $payload = Arr::except(is_array($body) ? $body : $request->request->all(), self::REDACT);
 
         try {
             $notification = $adapter->parseNotification($request);
+            if (trim($notification->eventKey) === '' || mb_strlen($notification->eventKey) > 190) {
+                throw new InvalidNotification('Invalid event reference.');
+            }
         } catch (InvalidNotification $e) {
             InboundEvent::create([
                 'provider' => $provider,

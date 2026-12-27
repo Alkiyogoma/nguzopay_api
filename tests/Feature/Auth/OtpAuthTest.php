@@ -82,7 +82,7 @@ class OtpAuthTest extends TestCase
         $this->assertNull($this->lastOtp('255712345678'), 'no code is sent');
 
         $this->postJson('/api/v1/auth/otp/verify', ['phone' => '0712345678', 'code' => '123456'])
-            ->assertUnprocessable()->assertJsonValidationErrors('phone');
+            ->assertUnprocessable()->assertJsonValidationErrors('code');
     }
 
     public function test_otp_requests_are_rate_limited_per_number(): void

@@ -30,7 +30,7 @@ class SocialLoginService
         Cache::put('auth:oauth-state:'.$state, [
             'provider' => $provider->value,
             'intent' => $intent,
-            'user_id' => $user?->getKey(),
+            'user_id' => $user?->getKey(), 'version' => (int) $user?->session_version,
         ], now()->addMinutes((int) config('nguzopay.auth.oauth_state_ttl_minutes')));
 
         return $this->driver($provider)->with(['state' => $state])->redirect()->getTargetUrl();
@@ -58,6 +58,9 @@ class SocialLoginService
 
         if ($pending['intent'] === 'link') {
             $user = User::find($pending['user_id']) ?? throw new SocialLoginFailed('oauth_state_invalid');
+            if ($user->suspended_at || (int) $user->session_version !== ($pending['version'] ?? null) || (User::reservedEmail($social->getEmail()) && $user->email !== Str::lower($social->getEmail()))) {
+                throw new SocialLoginFailed('oauth_state_invalid');
+            }
             $this->link($user, $provider, $social);
             $this->audit->record('auth.social_linked', $user, ['provider' => $provider->value], actor: $user);
 
@@ -70,7 +73,7 @@ class SocialLoginService
     public function createExchangeCode(User $user): string
     {
         $code = Str::random(48);
-        Cache::put('auth:oauth-code:'.hash('sha256', $code), $user->getKey(),
+        Cache::put('auth:oauth-code:'.hash('sha256', $code), [$user->getKey(), (int) $user->session_version],
             now()->addSeconds((int) config('nguzopay.auth.oauth_exchange_ttl_seconds')));
 
         return $code;
@@ -80,7 +83,7 @@ class SocialLoginService
     {
         $userId = Cache::pull('auth:oauth-code:'.hash('sha256', $code));
 
-        return $userId ? User::find($userId) : null;
+        return is_array($userId) ? User::whereNull('suspended_at')->where('session_version', $userId[1])->find($userId[0]) : null;
     }
 
     private function findOrCreate(SocialProvider $provider, SocialUser $social): User
@@ -102,6 +105,9 @@ class SocialLoginService
         return DB::transaction(function () use ($provider, $social, $email, $emailVerified) {
             $user = $email ? User::where('email', $email)->first() : null;
 
+            if (User::reservedEmail($email) && (! $user || ! $user->email_verified_at)) {
+                throw new SocialLoginFailed('oauth_email_unverified');
+            }
             if ($user && ! $emailVerified) {
                 throw new SocialLoginFailed('oauth_email_unverified');
             }

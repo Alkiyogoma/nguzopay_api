@@ -14,9 +14,10 @@ class EnsureTwoFactorEnabled
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->user()?->two_factor_enabled) {
+        $user = $request->user();
+        if (! $user?->two_factor_enabled || ! $user->hasVerifiedPhone() || ! $user->tokenCan('mfa') || $user->tokenCan('*')) {
             return response()->json([
-                'message' => 'Turn on two-step verification in Settings → Security before doing this.',
+                'message' => 'Enable two-step verification in Settings and sign in again with an SMS code.',
                 'code' => 'two_factor_required',
             ], 403);
         }

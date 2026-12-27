@@ -114,7 +114,21 @@ class PaymentProcessor
         }
 
         $intent->load('business', 'invoice', 'customer');
-        $amount = $n->amount ?? $intent->amount;
+        if ($attempt->provider_connection_id && $attempt->connection?->business_id !== $intent->business_id) {
+            $this->finish($event, 'needs_review', 'Provider account does not belong to the merchant.');
+
+            return;
+        }
+        $amount = $n->amount;
+        if ($amount === null || $amount !== $intent->amount || $amount <= 0) {
+            $item = $this->suspense->capture('amount_mismatch', $event->provider, 'Confirm amount before crediting payment.', [
+                'business_id' => $intent->business_id, 'amount' => $amount, 'provider_reference' => $n->providerReference,
+            ], $event);
+            $this->audit->record('payment.amount_mismatch', $attempt, ['requested' => $intent->amount, 'received' => $amount], business: $intent->business);
+            $this->finish($event, 'needs_review', "Verify payment amount ({$item->reference}).");
+
+            return;
+        }
 
         $payment = $this->recorder->record($intent->business, $intent->customer, [
             'payment_intent_id' => $intent->id,
@@ -130,10 +144,6 @@ class PaymentProcessor
                 ? ['bank' => $intent->bankName(), 'account' => $intent->payer_account, 'via' => 'Azampay bank checkout']
                 : null,
         ], $n->providerFee, $intent->invoice);
-
-        if ($amount !== $intent->amount) {
-            $this->audit->record('payment.amount_mismatch', $payment, ['requested' => $intent->amount, 'received' => $amount], business: $intent->business);
-        }
 
         $attempt->forceFill(['status' => IntentStatus::Succeeded, 'provider_reference' => $attempt->provider_reference ?? $n->providerReference])->save();
         $intent->forceFill(['status' => IntentStatus::Succeeded, 'succeeded_at' => now(), 'failure_reason' => null])->save();

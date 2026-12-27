@@ -6,6 +6,7 @@ use App\Domain\Business\Models\Business;
 use App\Domain\Business\Models\BusinessMember;
 use App\Domain\Identity\Notifications\QueuedResetPassword;
 use App\Domain\Identity\Notifications\QueuedVerifyEmail;
+use App\Domain\Identity\Services\TrustedDeviceService;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Concerns\HasUlids;
@@ -37,7 +38,7 @@ class User extends Authenticatable implements MustVerifyEmail
 
     protected $hidden = [
         'password',
-        'remember_token',
+        'remember_token', 'session_version',
     ];
 
     protected function casts(): array
@@ -55,6 +56,21 @@ class User extends Authenticatable implements MustVerifyEmail
     protected static function newFactory(): UserFactory
     {
         return UserFactory::new();
+    }
+
+    public static function reservedEmail(?string $email): bool
+    {
+        $domain = strtolower(rtrim((string) strrchr((string) $email, '@'), '.'));
+
+        return $domain === '@nguzo.co.tz' || str_ends_with($domain, '.nguzo.co.tz');
+    }
+
+    public function revokeAccess(): void
+    {
+        $this->increment('session_version');
+        $this->tokens()->delete();
+        OtpCode::where('user_id', $this->getKey())->active()->update(['consumed_at' => now()]);
+        app(TrustedDeviceService::class)->revokeAll($this);
     }
 
     public function socialAccounts(): HasMany

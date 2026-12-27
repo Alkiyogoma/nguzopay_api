@@ -149,7 +149,10 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
 
     public function parseNotification(Request $request): ProviderNotification
     {
-        $data = json_decode($request->getContent(), true) ?: $request->all();
+        $data = json_decode($request->getContent(), true) ?? $request->request->all();
+        if (! is_array($data) || ! $data || array_filter($data, fn ($value) => ! is_scalar($value) && $value !== null)) {
+            throw new InvalidNotification('Malformed Azampay notification.');
+        }
         $data = array_change_key_case($data, CASE_LOWER);
         $signature = (string) ($data['signature'] ?? '');
 
@@ -160,11 +163,15 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
             throw new InvalidNotification('Bad Azampay signature.');
         }
 
+        if (isset($data['amount']) && ! preg_match('/^[0-9]+(?:[.]0+)?$/D', (string) $data['amount'])) {
+            throw new InvalidNotification('Invalid TZS amount.');
+        }
         $status = strtolower((string) ($data['transactionstatus'] ?? ''));
         $reference = $data['reference'] ?? $data['transid'] ?? $data['externalreference'] ?? null;
 
         return new ProviderNotification(
             eventKey: ($reference ?? $data['utilityref'] ?? '').':'.$status,
+            currency: isset($data['currency']) ? (string) $data['currency'] : null,
             eventType: 'checkout.'.$status,
             attemptId: $data['utilityref'] ?? null,
             providerReference: $reference,
@@ -183,23 +190,15 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
     }
 
     /**
-     * An unsigned callback proves nothing by itself, and anyone who knows a request's id
-     * (a merchant does, from the API) could post one. So it is accepted only:
-     *  - from Azampay's addresses (AZAMPAY_CALLBACK_IPS; required in production),
-     *  - for an open Azampay request on this same account,
-     *  - and, when it reports success, for exactly the amount requested.
-     * AZAMPAY_REQUIRE_SIGNATURE=true refuses unsigned callbacks altogether.
+     * Only explicitly configured non-production environments may use unsigned callbacks.
      */
     private function checkUnsigned(array $data, Request $request): void
     {
-        if ($this->cfg('require_signature')) {
+        if (app()->isProduction() || $this->cfg('require_signature')) {
             throw new InvalidNotification('Azampay callback has no signature.');
         }
 
         $ips = array_values(array_filter((array) $this->cfg('callback_ips')));
-        if ($ips === [] && app()->isProduction()) {
-            throw new InvalidNotification('Unsigned Azampay callback refused: set AZAMPAY_CALLBACK_IPS.');
-        }
         if ($ips !== [] && ! in_array($request->ip(), $ips, true)) {
             throw new InvalidNotification('Unsigned Azampay callback from an address not in AZAMPAY_CALLBACK_IPS.');
         }

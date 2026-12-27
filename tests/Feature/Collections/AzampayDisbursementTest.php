@@ -19,7 +19,8 @@ class AzampayDisbursementTest extends CollectionsTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
 
         $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         openssl_pkey_export($key, $this->privateKey);

@@ -15,7 +15,7 @@ class PasswordAuthTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_register_returns_a_token_and_sends_verification_email(): void
+    public function test_register_withholds_a_token_and_sends_verification_email(): void
     {
         Notification::fake();
 
@@ -27,17 +27,13 @@ class PasswordAuthTest extends TestCase
             'region' => 'Mwanza',
         ]);
 
-        $response->assertCreated()
-            ->assertJsonPath('user.email', 'asha@example.com')
-            ->assertJsonPath('user.region', 'Mwanza')
-            ->assertJsonPath('user.email_verified', false)
-            ->assertJsonStructure(['token', 'expires_at']);
+        $response->assertStatus(202)->assertJsonMissingPath('token');
 
         $user = User::firstWhere('email', 'asha@example.com');
         Notification::assertSentTo($user, QueuedVerifyEmail::class);
         $this->assertSame('Mwanza', AuditLog::where('action', 'auth.registered')->sole()->properties['region']);
 
-        $this->withToken($response->json('token'))->getJson('/api/v1/me')->assertOk()->assertJsonPath('data.name', 'Asha Mushi');
+        $this->assertFalse($user->hasVerifiedEmail());
     }
 
     public function test_weak_or_duplicate_registration_is_rejected(): void
@@ -46,7 +42,7 @@ class PasswordAuthTest extends TestCase
 
         $this->postJson('/api/v1/auth/register', [
             'name' => 'X', 'email' => 'taken@example.com', 'password' => 'short', 'password_confirmation' => 'short', 'region' => 'Arusha',
-        ])->assertUnprocessable()->assertJsonValidationErrors(['email', 'password']);
+        ])->assertUnprocessable()->assertJsonValidationErrors(['password']);
     }
 
     public function test_every_field_is_required_and_the_region_must_be_tanzanian(): void
@@ -72,7 +68,7 @@ class PasswordAuthTest extends TestCase
         $this->patchJson('/api/v1/me', ['region' => 'Kigoma'])->assertOk()->assertJsonPath('data.region', 'Kigoma');
         $this->patchJson('/api/v1/me', ['region' => 'Atlantis'])->assertJsonValidationErrors('region');
 
-        $this->signIn(User::factory()->admin()->create(['region' => 'Dodoma']));
+        $this->signIn(User::factory()->admin()->withTwoFactor()->create(['region' => 'Dodoma']));
         $this->getJson('/api/v1/admin/users?region=Dodoma')->assertOk()->assertJsonCount(3, 'data')
             ->assertJsonPath('regions.0', ['region' => 'Dodoma', 'users' => 3]);
         $this->getJson('/api/v1/admin/users?region=Kigoma')->assertJsonCount(1, 'data');

@@ -64,7 +64,8 @@ class DefaultPricingTest extends CollectionsTestCase
 
     public function test_a_withdrawal_is_charged_the_fee(): void
     {
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
         config(['nguzopay.payments.providers' => ['mock', 'snippe', 'azampay', 'selcom']]);
         RateCard::where('provider', 'mock')->delete();
 

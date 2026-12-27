@@ -10,9 +10,12 @@ use App\Domain\Business\Models\Business;
 use App\Domain\Business\Policies\BusinessPolicy;
 use App\Domain\Developers\Webhooks\WebhookTriggers;
 use App\Domain\Identity\Models\User;
+use App\Domain\Identity\Notifications\MerchantSecurityNotice;
+use App\Domain\Identity\Support\PhoneNumber;
 use App\Domain\Notifications\Sms\DarSmsSender;
 use App\Domain\Notifications\Sms\LogSmsSender;
 use App\Domain\Notifications\Sms\SmsSender;
+use App\Domain\Platform\Models\AuditLog;
 use App\Domain\Platform\Vault\EnvKeyProvider;
 use App\Domain\Platform\Vault\KeyProvider;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -50,8 +53,37 @@ class AppServiceProvider extends ServiceProvider
         ));
     }
 
+    private static function authBucket(Request $request): string
+    {
+        $identity = match (true) {
+            $request->routeIs('v1.auth.otp.*', 'v1.me.phone.*') => $request->input('phone'),
+            $request->routeIs('v1.auth.two-factor') => $request->input('challenge'),
+            $request->routeIs('v1.auth.oauth.exchange') => $request->input('code'),
+            default => $request->input('email'),
+        };
+        $value = is_string($identity) ? trim($identity) : '';
+        if ($request->routeIs('v1.auth.otp.*', 'v1.me.phone.*')) {
+            $value = PhoneNumber::tryNormalize($value) ?? $value;
+        }
+
+        return hash('sha256', strtolower($value ?: (string) $request->ip()));
+    }
+
     public function boot(): void
     {
+        AuditLog::created(function ($log) {
+            if (! $log->business_id || ! in_array($log->action, [
+                'beneficiary.created', 'beneficiary.account_changed', 'beneficiary.archived', 'beneficiary.restored',
+                'beneficiaries.imported', 'settlement_account.changed', 'settlement_account.set', 'payout.requested',
+            ], true)) {
+                return;
+            }
+            $owner = $log->business?->owner?->user;
+            if ($owner?->email && $owner->email_verified_at && ! $owner->suspended_at) {
+                $owner->notify(new MerchantSecurityNotice($log->action, $log->business_id));
+            }
+        });
+
         // A NguzoPay bill paid online closes itself once its invoice is paid (D-045).
         Invoice::updated(function (Invoice $invoice) {
             if ($invoice->wasChanged('status') && $invoice->status === InvoiceStatus::Paid && FeeStatement::where('invoice_id', $invoice->id)->exists()) {
@@ -78,7 +110,10 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('auth', fn (Request $request) => [
             Limit::perMinute(10)->by('ip:'.$request->ip()),
-            Limit::perMinute(5)->by('id:'.strtolower((string) ($request->input('email') ?? $request->input('phone') ?? $request->input('challenge')))),
+            Limit::perHour(80)->by('network:'.$request->ip()),
+            Limit::perMinutes(15, 25)->by('device:'.hash('sha256', $request->ip().'|'.$request->userAgent())),
+            Limit::perMinute(5)->by('id:'.self::authBucket($request)),
+            Limit::perHour(20)->by('repeated:'.self::authBucket($request)),
         ]);
 
         // Outgoing SMS jobs stay below DarSMS's 180 requests/min per API key.
@@ -111,7 +146,7 @@ class AppServiceProvider extends ServiceProvider
 
         // SMS costs money and can be abused to spam numbers: 3 per 10 min per number, 10/hour per IP.
         RateLimiter::for('otp', fn (Request $request) => [
-            Limit::perMinutes(10, 3)->by('phone:'.preg_replace('/\D/', '', (string) $request->input('phone'))),
+            Limit::perMinutes(10, 3)->by('phone:'.self::authBucket($request)),
             Limit::perHour(10)->by('ip:'.$request->ip()),
         ]);
 

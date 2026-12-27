@@ -15,7 +15,8 @@ class BeneficiaryTest extends CollectionsTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
         config(['nguzopay.payouts.name_lookup_stub' => true]);
     }
 
@@ -24,6 +25,15 @@ class BeneficiaryTest extends CollectionsTestCase
         return $this->postJson($this->url('beneficiaries'), $data + [
             'name' => 'Asha Mussa', 'channel' => 'mobile_money', 'account_number' => '0689 000 809', 'reference' => 'EMP-001',
         ])->assertCreated()->json();
+    }
+
+    public function test_new_saved_recipient_has_a_cooling_period(): void
+    {
+        config(['nguzopay.payouts.cooldown' => 60]);
+        $contact = $this->add()['data'];
+        $this->postJson($this->url('payouts'), ['beneficiary_id' => $contact['id'], 'amount' => 30000, 'confirm_password' => 'password123'])
+            ->assertJsonValidationErrors('beneficiary_id');
+        $this->assertDatabaseCount('payouts', 0);
     }
 
     public function test_a_beneficiary_is_normalised_name_checked_and_unique(): void

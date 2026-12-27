@@ -239,7 +239,7 @@ class AzampayProviderTest extends CollectionsTestCase
         $this->assertSame(1, Payment::count());
     }
 
-    public function test_unsigned_callbacks_need_an_address_list_in_production(): void
+    public function test_unsigned_callbacks_are_rejected_in_production(): void
     {
         $this->fakeAzampay();
         $this->intent();
@@ -247,7 +247,7 @@ class AzampayProviderTest extends CollectionsTestCase
 
         $this->app['env'] = 'production';
         $this->azampayCallback($attemptId, ['signature' => null])->assertStatus(401);
-        $this->assertStringContainsString('AZAMPAY_CALLBACK_IPS', InboundEvent::sole()->error);
+        $this->assertStringContainsString('no signature', InboundEvent::sole()->error);
         $this->assertSame(0, Payment::count());
     }
 

@@ -33,7 +33,7 @@ class SecurityCheck
             ['Snippe callbacks need a timestamp', ! config($p.'snippe.accept_legacy_signature'), 'Set SNIPPE_ACCEPT_LEGACY_SIGNATURE=false: Snippe signs "{timestamp}.{body}" (replay protection).'],
             ['Webhooks cannot reach private addresses', ! config('nguzopay.webhooks.allow_private_targets'), 'Set WEBHOOKS_ALLOW_PRIVATE_TARGETS=false (it lets merchant webhooks reach internal services).'],
             ['Idle sessions sign out', (int) config('nguzopay.auth.idle_timeout_minutes') > 0, 'Set AUTH_IDLE_TIMEOUT_MINUTES (default 120).'],
-            ['Portal sessions are at most 7 days', (int) config('nguzopay.auth.token_ttl_minutes') <= 60 * 24 * 7, 'Lower AUTH_TOKEN_TTL_MINUTES.'],
+            ['Portal sessions are at most one hour', (int) config('nguzopay.auth.token_ttl_minutes') <= 60, 'Lower AUTH_TOKEN_TTL_MINUTES.'],
             ['Password hashing cost ≥ 12', (int) config('hashing.bcrypt.rounds', 12) >= 12, 'Set BCRYPT_ROUNDS=12 or more.'],
         ];
 
@@ -43,7 +43,7 @@ class SecurityCheck
         }
 
         if (in_array('azampay', $providers, true) && ! config($p.'azampay.require_signature')) {
-            $checks[] = ['Unsigned Azampay callbacks are limited to Azampay\'s addresses', (array) config($p.'azampay.callback_ips') !== [], 'Set AZAMPAY_CALLBACK_IPS to Azampay\'s callback addresses (or AZAMPAY_REQUIRE_SIGNATURE=true once Azampay signs callbacks).'];
+            $checks[] = ['Azampay requires signed callbacks', false, 'Confirm signing with Azampay and set AZAMPAY_REQUIRE_SIGNATURE=true.'];
         }
 
         if (in_array('snippe', $providers, true)) {

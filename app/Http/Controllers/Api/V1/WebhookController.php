@@ -14,6 +14,7 @@ class WebhookController extends Controller
 {
     public function __invoke(Request $request, string $provider, ProviderRegistry $providers, WebhookIngestor $ingestor, ?string $token = null): JsonResponse
     {
+        abort_if(app()->isProduction() && $provider === 'mock', 404);
         // NguzoPay's own account, or a business's own account picked by the URL token (D-043).
         $connection = $token !== null
             ? ProviderConnection::where('provider', $provider)->where('mode', ProviderConnection::OWN)->where('webhook_token', $token)->first()

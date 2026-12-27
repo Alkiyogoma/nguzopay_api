@@ -52,7 +52,7 @@ class StaffController extends Controller
 
         $user = User::where('email', mb_strtolower($data['email']))->first();
         if (! $user) {
-            throw ValidationException::withMessages(['email' => 'No NguzoPay account uses this email. Ask the person to sign up first.']);
+            throw ValidationException::withMessages(['email' => 'Provision this account and verify its mailbox before granting access.']);
         }
         if ($user->is_platform_admin) {
             throw ValidationException::withMessages(['email' => 'This person already has back-office access.']);
@@ -61,8 +61,14 @@ class StaffController extends Controller
             throw ValidationException::withMessages(['email' => 'This person has not verified their email yet.']);
         }
 
-        $user->forceFill(['is_platform_admin' => true])->save();
-        $audit->record('platform_admin.granted', $user, ['reason' => $data['reason']]);
+        if (! $user->two_factor_enabled || ! $user->hasVerifiedPhone() || $user->suspended_at) {
+            throw ValidationException::withMessages(['email' => 'An active account with two-step verification is required.']);
+        }
+        DB::transaction(function () use ($user, $data, $audit) {
+            $user->forceFill(['is_platform_admin' => true])->save();
+            $user->revokeAccess();
+            $audit->record('platform_admin.granted', $user, ['reason' => $data['reason']]);
+        });
 
         return response()->json(['data' => new UserResource($user->load('socialAccounts', 'memberships'))], 201);
     }
@@ -75,7 +81,7 @@ class StaffController extends Controller
             throw ValidationException::withMessages(['user' => 'You cannot remove your own back-office access.']);
         }
 
-        DB::transaction(function () use ($user) {
+        DB::transaction(function () use ($user, $audit, $data) {
             $admins = User::where('is_platform_admin', true)->lockForUpdate()->pluck('id');
             if (! $admins->contains($user->id)) {
                 throw ValidationException::withMessages(['user' => 'This person does not have back-office access.']);
@@ -84,9 +90,9 @@ class StaffController extends Controller
                 throw ValidationException::withMessages(['user' => 'NguzoPay must keep at least one admin.']);
             }
             $user->forceFill(['is_platform_admin' => false])->save();
+            $user->revokeAccess();
+            $audit->record('platform_admin.revoked', $user, ['reason' => $data['reason']]);
         });
-
-        $audit->record('platform_admin.revoked', $user, ['reason' => $data['reason']]);
 
         return response()->json(['data' => new UserResource($user->fresh()->load('socialAccounts', 'memberships'))]);
     }

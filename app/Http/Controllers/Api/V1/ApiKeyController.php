@@ -49,7 +49,7 @@ class ApiKeyController extends Controller
 
         [$key, $secret, $signing, $endpoint, $whsec] = $this->keys->create(
             $business, $data['name'], $data['scopes'],
-            ! empty($data['expires_in_days']) ? CarbonImmutable::now()->addDays($data['expires_in_days']) : null,
+            CarbonImmutable::now()->addDays($data['expires_in_days'] ?? 90),
             $request->user(),
             (bool) ($data['require_signature'] ?? false),
             webhook: [

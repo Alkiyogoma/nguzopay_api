@@ -84,7 +84,7 @@ class AdminPanelTest extends CollectionsTestCase
 
     public function test_bank_calls_log_is_browsable(): void
     {
-        $this->admin = $this->signIn(User::factory()->admin()->create());
+        $this->admin = $this->signIn(User::factory()->admin()->withTwoFactor()->create());
         BillerCall::create(['biller' => 'nmb', 'endpoint' => 'api/v1/billers/nmb/inquiry', 'kind' => 'inquiry', 'payment_reference' => '12345678901', 'http_status' => 200, 'result_code' => '600', 'duration_ms' => 40]);
         BillerCall::create(['biller' => 'crdb', 'endpoint' => 'api/v1/billers/crdb', 'kind' => 'payment', 'transaction_id' => 'CRDB-1', 'http_status' => 403, 'result_code' => '201', 'duration_ms' => 4]);
 
@@ -141,7 +141,7 @@ class AdminPanelTest extends CollectionsTestCase
     public function test_staff_access_is_granted_and_removed_safely(): void
     {
         $me = $this->signIn(User::factory()->admin()->withTwoFactor()->create());
-        $newcomer = User::factory()->create(['email' => 'neema@nguzo.test']);
+        $newcomer = User::factory()->withTwoFactor()->create(['email' => 'neema@nguzo.test']);
 
         $this->postJson('/api/v1/admin/staff', ['confirm_password' => 'password123', 'email' => 'nobody@nguzo.test', 'reason' => 'Ops'])->assertJsonValidationErrors('email');
         $this->postJson('/api/v1/admin/staff', ['confirm_password' => 'password123', 'email' => 'Neema@nguzo.test', 'reason' => 'Joins ops'])->assertCreated();
@@ -162,8 +162,8 @@ class AdminPanelTest extends CollectionsTestCase
     {
         // $me lost access in another session a moment ago (stale in-memory flag); $other is now the only admin.
         $me = User::factory()->withTwoFactor()->create();
-        $other = User::factory()->admin()->create();
-        $this->actingAs($me->forceFill(['is_platform_admin' => true]), 'sanctum');
+        $other = User::factory()->admin()->withTwoFactor()->create();
+        $this->signIn($me->forceFill(['is_platform_admin' => true]));
 
         $this->deleteJson("/api/v1/admin/staff/{$other->id}", ['reason' => 'x'])->assertJsonValidationErrors('user');
         $this->assertTrue($other->fresh()->is_platform_admin);

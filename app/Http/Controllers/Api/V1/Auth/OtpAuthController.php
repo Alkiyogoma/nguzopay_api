@@ -30,7 +30,7 @@ class OtpAuthController extends Controller
         $user = User::where('phone', $phone)->first();
 
         // With 2FA on, the phone is the second factor, so it cannot also be the only one.
-        if ($user?->two_factor_enabled) {
+        if ($user?->two_factor_enabled || $user?->suspended_at) {
             return response()->json([
                 'message' => 'If this number can sign in with SMS, a code is on its way.',
                 'phone_hint' => PhoneNumber::mask($phone),
@@ -67,8 +67,8 @@ class OtpAuthController extends Controller
 
         $user = User::where('phone', $phone)->first();
 
-        if ($user?->two_factor_enabled) {
-            throw ValidationException::withMessages(['phone' => 'This account uses two-step verification. Sign in with your password, Google or GitHub.']);
+        if ($user?->two_factor_enabled || $user?->suspended_at) {
+            throw ValidationException::withMessages(['code' => 'This code is invalid or has expired. Request a new one.']);
         }
 
         $this->otp->verify($phone, OtpPurpose::Login, $data['code']);

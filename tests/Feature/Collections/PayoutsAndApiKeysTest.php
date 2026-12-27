@@ -8,9 +8,11 @@ use App\Domain\Collections\Models\Payment;
 use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Developers\Services\ApiKeyService;
 use App\Domain\Identity\Models\User;
+use App\Domain\Identity\Notifications\MerchantSecurityNotice;
 use App\Domain\Ledger\Services\Ledger;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Platform\Models\AuditLog;
+use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
 
 /** Withdrawals (D-027), API keys and the merchant API (D-028), and the Overview strip. */
@@ -20,7 +22,8 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
     {
         parent::setUp();
         // Money-moving actions need two-step verification.
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
     }
 
     /** Collect $amount by mobile money (mock), so NguzoPay owes it to the business. */
@@ -36,6 +39,40 @@ class PayoutsAndApiKeysTest extends CollectionsTestCase
         return $this->postJson($this->url('payouts'), $data + ['confirm_password' => 'password123',
             'amount' => 30_000, 'channel' => 'mobile_money', 'recipient_name' => 'Asha Mussa', 'recipient_account' => '0689000809', 'narration' => 'Weekly withdrawal',
         ]);
+    }
+
+    public function test_payout_notifies_owner_once_on_replay(): void
+    {
+        Notification::fake();
+        $this->collect(100000);
+        $this->withdraw(['idempotency_key' => 'one'])->assertCreated();
+        $this->withdraw(['idempotency_key' => 'one'])->assertOk();
+        $this->withdraw(['idempotency_key' => 'one', 'amount' => 31000])->assertJsonValidationErrors('idempotency_key');
+        Notification::assertSentToTimes($this->owner, MerchantSecurityNotice::class, 1);
+        $this->assertSame(1, $this->business->payouts()->count());
+    }
+
+    public function test_high_value_requester_cannot_approve_their_own_transfer(): void
+    {
+        config(['nguzopay.payouts.review_at' => 30000]);
+        $this->collect(100000);
+        $this->owner->forceFill(['is_platform_admin' => true])->save();
+        $id = $this->withdraw()->assertCreated()->json('data.id');
+        $this->postJson("/api/v1/admin/payouts/{$id}/processing")->assertJsonValidationErrors('payout');
+        $this->assertDatabaseHas('payouts', ['id' => $id, 'status' => 'requested']);
+    }
+
+    public function test_pause_prevents_withdrawal_and_resume_restores_access(): void
+    {
+        $this->collect(100000);
+        $admin = User::factory()->admin()->withTwoFactor()->create();
+        foreach (['pause', 'resume'] as $action) {
+            $this->signIn($admin);
+            $this->postJson('/api/v1/admin/security', ['action' => $action, 'confirm_password' => 'password123', 'reason' => 'Incident review'])->assertOk();
+            $this->signIn($this->owner);
+            $this->withdraw()->assertStatus($action === 'pause' ? 422 : 201);
+        }
+        $this->assertSame(1, $this->business->payouts()->count());
     }
 
     public function test_withdrawal_reserves_the_balance_and_finance_pays_it(): void

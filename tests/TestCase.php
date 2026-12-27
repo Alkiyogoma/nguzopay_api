@@ -14,7 +14,7 @@ abstract class TestCase extends BaseTestCase
     protected function signIn(?User $user = null): User
     {
         $user ??= User::factory()->create();
-        Sanctum::actingAs($user);
+        Sanctum::actingAs($user, $user->two_factor_enabled ? ['mfa'] : []);
 
         return $user;
     }

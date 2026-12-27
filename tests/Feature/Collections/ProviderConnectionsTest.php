@@ -25,7 +25,8 @@ class ProviderConnectionsTest extends CollectionsTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099'])->save();
+        $this->owner->forceFill(['two_factor_enabled' => true, 'phone' => '255700000099', 'phone_verified_at' => now()])->save();
+        $this->signIn($this->owner);
         config([
             'nguzopay.payments.snippe.api_key' => 'snp_platform_key',
             'nguzopay.payments.snippe.webhook_secret' => 'whsec_platform',

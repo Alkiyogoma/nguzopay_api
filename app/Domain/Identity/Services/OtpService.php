@@ -60,15 +60,21 @@ class OtpService
             throw ValidationException::withMessages([$field => 'This code is invalid or has expired. Request a new one.']);
         }
 
-        $otp->increment('attempts');
+        $claimed = OtpCode::whereKey($otp->id)->active()
+            ->where('attempts', '<', (int) config('nguzopay.otp.max_attempts'))->increment('attempts');
+        if ($claimed !== 1) {
+            throw ValidationException::withMessages([$field => 'This code is invalid or has expired.']);
+        }
 
         if (! hash_equals($otp->code_hash, $this->hash($phone, $purpose, trim($code)))) {
             throw ValidationException::withMessages([$field => 'This code is incorrect.']);
         }
 
-        $otp->forceFill(['consumed_at' => now()])->save();
+        if (OtpCode::whereKey($otp->id)->active()->update(['consumed_at' => now()]) !== 1) {
+            throw ValidationException::withMessages([$field => 'This code is invalid or has expired.']);
+        }
 
-        return $otp;
+        return $otp->refresh();
     }
 
     private function hash(string $phone, OtpPurpose $purpose, string $code): string

@@ -49,6 +49,9 @@ class ProfileController extends Controller
         ], ['region.in' => 'Choose a region from the list.']);
 
         if (array_key_exists('email', $data) && $data['email'] !== $user->email) {
+            if (User::reservedEmail($data['email']) || $user->is_platform_admin) {
+                throw ValidationException::withMessages(['email' => 'Contact support to change a staff email.']);
+            }
             if ($data['email'] === null && $user->signInMethodCount() <= 1 && $user->hasPassword()) {
                 throw ValidationException::withMessages(['email' => 'Add another way to sign in before removing your email.']);
             }
@@ -74,7 +77,7 @@ class ProfileController extends Controller
 
         $data = $request->validate([
             'current_password' => [$user->hasPassword() ? 'required' : 'nullable', 'string'],
-            'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()],
+            'password' => ['required', 'confirmed', Password::min(10)->letters()->numbers(), 'not_regex:/^(password|qwerty|letmein|welcome|nguzopay|admin|changeme)[0-9!@#$%._-]*$/i'],
         ]);
 
         if ($user->hasPassword() && ! Hash::check((string) $data['current_password'], $user->password)) {
@@ -193,6 +196,8 @@ class ProfileController extends Controller
 
     private function signOutOtherDevices(User $user): void
     {
+        $user->increment('session_version');
+        $this->trustedDevices->revokeAll($user);
         $current = $user->currentAccessToken();
         $user->tokens()->when($current?->id, fn ($q) => $q->where('id', '!=', $current->id))->delete();
     }
