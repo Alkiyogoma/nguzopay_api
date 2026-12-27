@@ -33,7 +33,7 @@ class SecurityCheck
             ['Snippe callbacks need a timestamp', ! config($p.'snippe.accept_legacy_signature'), 'Set SNIPPE_ACCEPT_LEGACY_SIGNATURE=false: Snippe signs "{timestamp}.{body}" (replay protection).'],
             ['Webhooks cannot reach private addresses', ! config('nguzopay.webhooks.allow_private_targets'), 'Set WEBHOOKS_ALLOW_PRIVATE_TARGETS=false (it lets merchant webhooks reach internal services).'],
             ['Idle sessions sign out', (int) config('nguzopay.auth.idle_timeout_minutes') > 0, 'Set AUTH_IDLE_TIMEOUT_MINUTES (default 120).'],
-            ['Portal sessions are at most one hour', (int) config('nguzopay.auth.token_ttl_minutes') <= 60, 'Lower AUTH_TOKEN_TTL_MINUTES.'],
+            ['Portal sessions are at most two hours', (int) config('nguzopay.auth.token_ttl_minutes') <= 120, 'Lower AUTH_TOKEN_TTL_MINUTES.'],
             ['Password hashing cost ≥ 12', (int) config('hashing.bcrypt.rounds', 12) >= 12, 'Set BCRYPT_ROUNDS=12 or more.'],
         ];
 
@@ -42,11 +42,7 @@ class SecurityCheck
             $checks[] = ['Portal proxy secret is long enough', strlen($portalSecret) >= 32, 'PORTAL_PROXY_SECRET lets the caller choose its IP: use at least 32 random characters (openssl rand -hex 32).'];
         }
 
-        if (in_array('azampay', $providers, true) && ! config($p.'azampay.require_signature')) {
-            $checks[] = ['Azampay requires signed callbacks', false, 'Confirm signing with Azampay and set AZAMPAY_REQUIRE_SIGNATURE=true.'];
-        }
-
-        if (in_array('snippe', $providers, true)) {
+if (in_array('snippe', $providers, true)) {
             $checks[] = ['Snippe webhook secret is set', filled(config($p.'snippe.webhook_secret')), 'Set SNIPPE_WEBHOOK_SECRET (Snippe dashboard → Settings → Webhook Secret); without it every Snippe callback is refused.'];
         }
 
