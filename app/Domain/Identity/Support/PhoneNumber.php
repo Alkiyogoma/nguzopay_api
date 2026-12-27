@@ -39,19 +39,30 @@ final class PhoneNumber
     /**
      * Normalise a TZ or DRC mobile number. Returns the digits with the country
      * prefix. Throws when the number fits neither country.
+     *
+     * TZ mobile subscribers start with 6 or 7; DRC mobile subscribers start
+     * with 8 or 9. That split lets us tell the two apart from a local-form
+     * number such as `0812345678` (DRC) vs `0712345678` (TZ).
      */
     public static function normalizeTanzaniaOrDrc(string $input): string
     {
         $digits = preg_replace('/\D+/', '', $input) ?? '';
 
-        if (str_starts_with($digits, '243') && strlen($digits) === 12) {
+        if (str_starts_with($digits, '243') && strlen($digits) === 12 && in_array($digits[3], ['8', '9'], true)) {
             return $digits;
         }
-        if (str_starts_with($digits, '255') && strlen($digits) === 12) {
-            return self::normalize($input); // revalidates as TZ
+        if (str_starts_with($digits, '0') && strlen($digits) === 10 && in_array($digits[1], ['8', '9'], true)) {
+            return '243'.substr($digits, 1);
+        }
+        if (strlen($digits) === 9 && in_array($digits[0], ['8', '9'], true)) {
+            return '243'.$digits;
         }
 
-        return self::normalize($input);
+        try {
+            return self::normalize($input);
+        } catch (InvalidArgumentException) {
+            throw new InvalidArgumentException('Enter a valid Tanzanian (e.g. 0712 345 678) or DRC (e.g. 243 812 345 678) mobile number.');
+        }
     }
 
     public static function tryNormalize(?string $input): ?string

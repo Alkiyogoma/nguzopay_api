@@ -18,6 +18,20 @@ abstract class Controller
     /** Validate and normalise a Tanzanian mobile number to 255XXXXXXXXX. */
     protected function phone(Request $request, string $field = 'phone', bool $required = true): ?string
     {
+        return $this->normalizePhoneInput($request, $field, $required, false);
+    }
+
+    /**
+     * Validate and normalise a mobile number that may be TZ (255XXXXXXXXX) or
+     * DRC (243XXXXXXXXX). Used on flows that reach GoFreshPay (D-050).
+     */
+    protected function phoneTzOrDrc(Request $request, string $field = 'phone', bool $required = true): ?string
+    {
+        return $this->normalizePhoneInput($request, $field, $required, true);
+    }
+
+    private function normalizePhoneInput(Request $request, string $field, bool $required, bool $allowDrc): ?string
+    {
         $value = $request->input($field);
 
         if (blank($value)) {
@@ -29,7 +43,9 @@ abstract class Controller
         }
 
         try {
-            return PhoneNumber::normalize((string) $value);
+            return $allowDrc
+                ? PhoneNumber::normalizeTanzaniaOrDrc((string) $value)
+                : PhoneNumber::normalize((string) $value);
         } catch (InvalidArgumentException $e) {
             throw ValidationException::withMessages([$field => $e->getMessage()]);
         }

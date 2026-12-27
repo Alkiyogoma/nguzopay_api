@@ -15,6 +15,7 @@ use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Models\SettlementAccount;
 use App\Domain\Payouts\Rails\AzampayDisbursement;
 use App\Domain\Payouts\Rails\DisbursementRail;
+use App\Domain\Payouts\Rails\SelcomDisbursement;
 use App\Domain\Payouts\Rails\SnippeDisbursement;
 use App\Domain\Payouts\Support\TanzanianBanks;
 use App\Domain\Platform\Services\AuditLogger;
@@ -35,13 +36,14 @@ class PayoutService
         private readonly AuditLogger $audit,
         private readonly AzampayDisbursement $disbursement,
         private readonly SnippeDisbursement $snippe,
+        private readonly SelcomDisbursement $selcom,
         private readonly ProviderAccounts $accounts,
     ) {}
 
     /** @return array<string, DisbursementRail> */
     public function rails(): array
     {
-        return ['azampay' => $this->disbursement, 'snippe' => $this->snippe];
+        return ['azampay' => $this->disbursement, 'snippe' => $this->snippe, 'selcom' => $this->selcom];
     }
 
     /** The rail acting for an account: NguzoPay's (null) or a business's own (D-043). */
@@ -276,13 +278,15 @@ class PayoutService
                 return $payout;
             }
 
-            $fromSnippe = $payout->rail === 'snippe';
-            $cost = $fromSnippe ? (int) $payout->rail_fee : 0;
+            // Rails that pay from NguzoPay's wallet at the provider (Snippe, Selcom): the wallet goes down
+            // and the rail's fee is a payout cost. Other rails leave the generic payout float.
+            $fromProviderWallet = in_array($payout->rail, ['snippe', 'selcom'], true);
+            $cost = $fromProviderWallet ? (int) $payout->rail_fee : 0;
 
             $this->ledger->post('payout', $payout, [
                 [$this->ledger->merchantPayable($payout->business_id), $payout->total(), 0],
                 [$this->ledger->account('payout_costs', AccountType::Expense), $cost, 0],
-                [$fromSnippe ? $this->ledger->providerClearing('snippe') : $this->ledger->account('payout_float', AccountType::Asset), 0, $payout->amount + $cost],
+                [$fromProviderWallet ? $this->ledger->providerClearing($payout->rail) : $this->ledger->account('payout_float', AccountType::Asset), 0, $payout->amount + $cost],
                 [$this->ledger->feeRevenue(), 0, $payout->fee],
             ], "Payout {$payout->reference}");
 
@@ -518,6 +522,8 @@ class PayoutService
         return match ($code) {
             'azampay' => $d['channel'] === 'mobile_money' && isset(AzampayDisbursement::BANKS[$wallet]),
             'snippe' => $d['channel'] === 'bank' || isset(SnippeDisbursement::NETWORKS[$wallet]),
+            // Selcom pays every TZ mobile wallet and TZ banks.
+            'selcom' => $d['channel'] === 'bank' || ($d['channel'] === 'mobile_money' && $wallet !== null),
             default => true,
         };
     }

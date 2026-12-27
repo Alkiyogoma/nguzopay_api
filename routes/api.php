@@ -110,6 +110,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('webhooks/snippe-payouts', SnippePayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.snippe-payouts');
     Route::post('webhooks/snippe-payouts/{token}', SnippePayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.snippe-payouts.own');
 
+    // Selcom payout events (unsigned; payouts settle from Selcom's status endpoint, P3).
+    Route::post('webhooks/selcom-payouts', \App\Http\Controllers\Api\V1\SelcomPayoutWebhookController::class)->middleware('throttle:webhooks')->name('webhooks.selcom-payouts');
+    Route::post('webhooks/selcom-payouts/{token}', \App\Http\Controllers\Api\V1\SelcomPayoutWebhookController::class)->where('token', '[a-z0-9]{40}')->middleware('throttle:webhooks')->name('webhooks.selcom-payouts.own');
+
     // Bank billers (CRDB standard bills). One URL serves verification and payment;
     // /verify and /payment are aliases for banks that want two URLs.
     Route::prefix('billers/crdb')->name('billers.crdb')->middleware(['biller.log:crdb', 'biller.source:crdb', 'throttle:webhooks'])->group(function () {
@@ -316,7 +320,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::post('payouts/{payout}/name-check', [Admin\PayoutController::class, 'nameCheck'])->middleware('throttle:20,1')->name('payouts.name-check');
                 Route::post('payouts/{payout}/send-azampay', [Admin\PayoutController::class, 'sendAzampay'])->middleware('throttle:20,1')->name('payouts.send-azampay');
                 Route::post('payouts/{payout}/check-azampay', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-azampay');
-                Route::post('payouts/{payout}/send/{rail}', [Admin\PayoutController::class, 'sendRail'])->whereIn('rail', ['azampay', 'snippe'])->middleware('throttle:20,1')->name('payouts.send-rail');
+                Route::post('payouts/{payout}/send/{rail}', [Admin\PayoutController::class, 'sendRail'])->whereIn('rail', ['azampay', 'snippe', 'selcom'])->middleware('throttle:20,1')->name('payouts.send-rail');
                 Route::post('payouts/{payout}/check-rail', [Admin\PayoutController::class, 'checkAzampay'])->middleware('throttle:20,1')->name('payouts.check-rail');
             });
 
@@ -369,6 +373,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
                         Route::post('decide', 'decide')->name('decide');
                         Route::post('suspend', 'suspend')->name('suspend');
                         Route::post('reinstate', 'reinstate')->name('reinstate');
+                        Route::post('request-changes', 'requestChanges')->name('request-changes');
+                        Route::delete('/', 'destroy')->name('destroy');
                         Route::patch('documents/{document}', 'reviewDocument')->name('documents.review');
                         Route::patch('sender-ids/{senderId}', 'senderIdStatus')->name('sender-ids.status');
                         Route::put('pricing', [Admin\BusinessManagementController::class, 'updatePricing'])->name('pricing');

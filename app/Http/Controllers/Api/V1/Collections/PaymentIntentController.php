@@ -53,7 +53,11 @@ class PaymentIntentController extends Controller
             'idempotency_key' => ['nullable', 'string', 'max:64'],
             'metadata' => ['nullable', 'array'],
         ], ['provider.in' => 'That payment provider is not switched on for this business.']);
-        $data['phone'] = $this->phone($request);
+        // GoFreshPay accepts DRC phones (+243); every other mobile-money provider is TZ-only.
+        $effectiveProvider = $data['provider'] ?? $this->accounts->defaultFor($business);
+        $data['phone'] = $effectiveProvider === 'gofreshpay'
+            ? $this->phoneTzOrDrc($request)
+            : $this->phone($request);
         $data['idempotency_key'] ??= $request->header('Idempotency-Key');
 
         $intent = $this->intents->create($business, $data, $request->user());

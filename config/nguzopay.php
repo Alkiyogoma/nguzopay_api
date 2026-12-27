@@ -195,6 +195,30 @@ return [
             'timeout' => (int) env('SELCOM_TIMEOUT', 20),
             // Selcom's callback does not report the fee: estimate it until statements arrive (P4).
             'fee_bps' => (int) env('SELCOM_FEE_BPS', 0),
+            // Payouts (P3): sent by NGUZO finance from the admin payout drawer, paid from
+            // the Selcom float balance. Selcom documents several utility-payment paths
+            // for cashin/transfer; the exact endpoint varies per merchant on-boarding,
+            // so paths are config-driven and verified when real credentials arrive.
+            'disbursement' => [
+                'enabled' => (bool) env('SELCOM_PAYOUTS_ENABLED', false),
+                'mobile_path' => env('SELCOM_PAYOUT_MOBILE_PATH', '/v1/utilitypayment/process'),
+                'bank_path' => env('SELCOM_PAYOUT_BANK_PATH', '/v1/utilitypayment/process'),
+                'status_path' => env('SELCOM_PAYOUT_STATUS_PATH', '/v1/utilitypayment/query'),
+                'cancel_path' => env('SELCOM_PAYOUT_CANCEL_PATH', '/v1/utilitypayment/cancel'),
+                // Selcom tags each wallet/bank with a "utilitycode" or "billerid" string. Keyed by our
+                // mobile operator code / bank list code; defaults mirror Selcom's published utility codes.
+                'wallet_codes' => [
+                    'mpesa' => env('SELCOM_WALLET_MPESA', 'MPESA'),
+                    'airtel' => env('SELCOM_WALLET_AIRTEL', 'AIRTEL'),
+                    'tigo' => env('SELCOM_WALLET_TIGO', 'TIGO'),
+                    'halopesa' => env('SELCOM_WALLET_HALOPESA', 'HALOTZ'),
+                    'azampesa' => env('SELCOM_WALLET_AZAMPESA', 'AZAMPESA'),
+                ],
+                // Selcom only has a callback for some disbursement products; it is unsigned, so
+                // the truth is read from the status endpoint (same rule as Azampay disbursements).
+                'callback_ips' => array_values(array_filter(explode(',', (string) env('SELCOM_PAYOUT_CALLBACK_IPS')))),
+                'payout_min' => (int) env('SELCOM_PAYOUT_MIN', 1000),
+            ],
         ],
 
         /*

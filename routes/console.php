@@ -42,8 +42,8 @@ $checkRailPayouts = function (PayoutService $payouts) {
     // Payouts sent through a rail (Azampay, Snippe) still waiting: settle them from the rail's status endpoint.
     // Snippe payouts without a reference (unclear send) are asked again with the same Idempotency-Key.
     $done = 0;
-    Payout::whereIn('rail', ['azampay', 'snippe'])->where('status', 'processing')
-        ->where(fn ($q) => $q->whereNotNull('provider_reference')->orWhere('rail', 'snippe'))
+    Payout::whereIn('rail', ['azampay', 'snippe', 'selcom'])->where('status', 'processing')
+        ->where(fn ($q) => $q->whereNotNull('provider_reference')->orWhereIn('rail', ['snippe', 'selcom']))
         ->where('rail_sent_at', '<', now()->subMinutes(2))->orderBy('rail_sent_at')->limit(200)->get()
         ->each(function (Payout $payout) use ($payouts, &$done) {
             try {

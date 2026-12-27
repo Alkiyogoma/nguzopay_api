@@ -411,6 +411,34 @@ class GoFreshPayProviderTest extends CollectionsTestCase
 
     // ────────── End-to-end webhook → inbound event (uses the shared route) ──────────
 
+    // ────────── Controller: payment-intents accepts +243 for provider=gofreshpay ──────────
+
+    public function test_payment_intents_accept_drc_phone_when_provider_is_gofreshpay(): void
+    {
+        Http::fake(['api.gofreshpay.com/*' => Http::response([
+            'Status' => 'Success', 'Transaction_id' => 'tx-pi-1', 'Comment' => 'ok',
+        ])]);
+
+        $customer = $this->customer();
+
+        // DRC phone is accepted and normalised to 243… on the stored intent.
+        $this->postJson($this->url('payment-intents'), [
+            'customer_id' => $customer['id'],
+            'amount' => 5_000,
+            'provider' => 'gofreshpay',
+            'operator' => 'mpesa',
+            'phone' => '0812345678',
+        ])->assertCreated()->assertJsonPath('data.payer_phone', '243812345678');
+
+        // The same number is rejected on a TZ-only provider.
+        $this->postJson($this->url('payment-intents'), [
+            'customer_id' => $customer['id'],
+            'amount' => 5_000,
+            'provider' => 'mock',
+            'phone' => '0812345678',
+        ])->assertUnprocessable()->assertJsonValidationErrors('phone');
+    }
+
     public function test_mm_webhook_route_accepts_signed_plain_event(): void
     {
         $body = [

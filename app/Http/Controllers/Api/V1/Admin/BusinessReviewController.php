@@ -8,8 +8,12 @@ use App\Domain\Business\Enums\SenderIdStatus;
 use App\Domain\Business\Models\Business;
 use App\Domain\Business\Models\BusinessDocument;
 use App\Domain\Business\Models\SmsSenderId;
+use App\Domain\Business\Notifications\ChangesRequested;
 use App\Domain\Business\Services\KycService;
 use App\Domain\Business\Services\SenderIdService;
+use App\Domain\Identity\Services\StepUp;
+use App\Domain\Notifications\Jobs\SendSms;
+use App\Domain\Platform\Services\AuditLogger;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BusinessResource;
 use App\Http\Resources\DocumentResource;
@@ -18,8 +22,12 @@ use App\Http\Resources\SenderIdResource;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class BusinessReviewController extends Controller
@@ -124,5 +132,83 @@ class BusinessReviewController extends Controller
         ]);
 
         return new SenderIdResource($this->senderIds->setStatus($senderId, SenderIdStatus::from($data['status']), $data['reason'] ?? null, $request->user()));
+    }
+
+    /**
+     * Ask the business to fix something before approval. Does not change status —
+     * just emails and SMSes the owner and leaves an audit trail.
+     */
+    public function requestChanges(Request $request, Business $business, AuditLogger $audit): JsonResponse
+    {
+        $data = $request->validate([
+            'message' => ['required', 'string', 'min:10', 'max:2000'],
+        ]);
+
+        $business->loadMissing('owner.user');
+        $owner = $business->owner?->user;
+
+        $url = rtrim((string) config('nguzopay.frontend_url'), '/')."/businesses/{$business->id}";
+
+        if ($owner?->email) {
+            $owner->notify(new ChangesRequested($business->displayName(), $data['message'], $url));
+        }
+        if ($owner?->phone) {
+            SendSms::dispatch(
+                (string) config('nguzopay.sms.default_sender_id'),
+                [$owner->phone],
+                "NguzoPay: changes needed for {$business->displayName()}. ".Str::limit($data['message'], 100).' '.$url,
+                'business.changes_requested',
+            );
+        }
+
+        $audit->record('business.changes_requested', $business, [
+            'message' => $data['message'],
+            'delivered' => array_values(array_filter([$owner?->email ? 'email' : null, $owner?->phone ? 'sms' : null])),
+        ], actor: $request->user());
+
+        return response()->json([
+            'business' => new BusinessResource($business),
+            'delivered' => [
+                'email' => (bool) $owner?->email,
+                'sms' => (bool) $owner?->phone,
+            ],
+        ]);
+    }
+
+    /**
+     * Permanently delete a business and every row that depends on it (members, documents,
+     * API keys, payments, settlements, payouts…). DB cascades handle the dependents; soft
+     * deletes on Business are bypassed with forceDelete(). Admin confirms by typing the
+     * merchant code and a reason.
+     */
+    public function destroy(Request $request, Business $business, AuditLogger $audit, StepUp $stepUp): JsonResponse
+    {
+        $data = $request->validate([
+            'merchant_code' => ['required', 'string'],
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ]);
+
+        if (! hash_equals((string) $business->code, trim($data['merchant_code']))) {
+            throw ValidationException::withMessages(['merchant_code' => "Type the merchant code ({$business->code}) to confirm."]);
+        }
+
+        $stepUp->confirm($request, $request->user(), 'admin.business.delete');
+
+        $snapshot = [
+            'id' => $business->id,
+            'merchant_code' => $business->code,
+            'legal_name' => $business->legal_name,
+            'trading_name' => $business->trading_name,
+            'status' => $business->status->value,
+            'reason' => $data['reason'],
+        ];
+
+        DB::transaction(function () use ($business) {
+            $business->forceDelete();
+        });
+
+        $audit->record('business.deleted', null, $snapshot, actor: $request->user());
+
+        return response()->json(['deleted' => true, 'id' => $snapshot['id']]);
     }
 }
