@@ -314,7 +314,9 @@ class DeveloperPlatformTest extends CollectionsTestCase
         $this->assertStringContainsString('Pay with control number', $invoiceSms->body);
 
         // Resend on demand even with automatic receipts off.
-        $this->postJson($this->url('payments/'.Payment::latest('id')->value('id').'/send-receipt'))->assertStatus(202)->assertJsonPath('data.to', '+255 7•• ••• 678');
+        // The send runs inline so the operator sees the real result; tests
+        // use the log driver, which counts as "sent" (200) rather than queued.
+        $this->postJson($this->url('payments/'.Payment::latest('id')->value('id').'/send-receipt'))->assertOk()->assertJsonPath('data.to', '+255 7•• ••• 678')->assertJsonPath('data.driver', 'log');
         $this->getJson($this->url('sms-messages'))->assertOk()->assertJsonPath('meta.total', 3)->assertJsonPath('summary.sent_30d', 3);
     }
 

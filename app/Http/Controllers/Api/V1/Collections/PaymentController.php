@@ -21,6 +21,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PaymentController extends Controller
 {
@@ -116,13 +117,35 @@ class PaymentController extends Controller
         ]]);
     }
 
-    /** Send (or resend) the receipt to the payer by SMS (D-040). */
+    /**
+     * Send (or resend) the receipt to the payer by SMS (D-040).
+     *
+     * Runs the send inline so the operator sees the actual delivery result
+     * (sent / failed / logged) instead of a queued toast that hides a config
+     * problem (SMS_DRIVER=log, missing DarSMS key, unapproved sender).
+     */
     public function sendReceipt(Business $business, Payment $payment, SmsNotifier $sms): JsonResponse
     {
         $this->authorize('collect', $business);
 
-        $message = $sms->receipt($payment, force: true);
+        if ($payment->status !== 'succeeded') {
+            throw ValidationException::withMessages(['payment' => 'Only succeeded payments can be texted.']);
+        }
 
-        return response()->json(['data' => ['id' => $message->id, 'to' => PhoneNumber::mask($message->to), 'status' => $message->status, 'body' => $message->body]], 202);
+        $message = $sms->receipt($payment, force: true, sync: true);
+        $driver = (string) config('nguzopay.sms.driver');
+
+        if ($message?->status === 'failed') {
+            throw ValidationException::withMessages(['sms' => $message->error ?: 'SMS gateway rejected the receipt.']);
+        }
+
+        return response()->json(['data' => [
+            'id' => $message->id,
+            'to' => PhoneNumber::mask($message->to),
+            'status' => $message->status,
+            'sender_id' => $message->sender_id,
+            'driver' => $driver,
+            'body' => $message->body,
+        ]], $message->status === 'sent' ? 200 : 202);
     }
 }

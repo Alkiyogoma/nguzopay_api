@@ -19,8 +19,14 @@ use Illuminate\Validation\ValidationException;
  */
 class SmsNotifier
 {
-    /** Automatic receipt after a payment, when the business has receipts on. */
-    public function receipt(Payment $payment, bool $force = false): ?SmsMessage
+    /**
+     * Automatic receipt after a payment, when the business has receipts on.
+     *
+     * `sync: true` runs the send inline (used by the "Text receipt" button on
+     * the admin receipt drawer) so the operator sees the real delivery result
+     * instead of a queued-but-silently-failing toast.
+     */
+    public function receipt(Payment $payment, bool $force = false, bool $sync = false): ?SmsMessage
     {
         $payment->loadMissing('business', 'customer', 'allocations.invoice');
         $business = $payment->business;
@@ -46,7 +52,7 @@ class SmsNotifier
         }
         $parts[] = ($sw ? 'Hakiki: ' : 'Verify: ').$payment->publicUrl();
 
-        return $this->queue($business, 'receipt', $payment, $phone, implode(' ', $parts));
+        return $this->queue($business, 'receipt', $payment, $phone, implode(' ', $parts), sync: $sync);
     }
 
     /** An invoice with its control number and link. */
@@ -87,7 +93,7 @@ class SmsNotifier
         }
     }
 
-    private function queue(Business $business, string $purpose, Model $subject, string $phone, string $body): SmsMessage
+    private function queue(Business $business, string $purpose, Model $subject, string $phone, string $body, bool $sync = false): SmsMessage
     {
         $sender = $business->smsSenderId();
         $message = SmsMessage::create([
@@ -101,6 +107,12 @@ class SmsNotifier
             'segments' => SmsMessage::segments($body),
             'status' => 'queued',
         ]);
+
+        if ($sync) {
+            SendSms::dispatchSync($sender, [$phone], $body, "business_{$purpose}", $message->id);
+
+            return $message->refresh();
+        }
 
         SendSms::dispatch($sender, [$phone], $body, "business_{$purpose}", $message->id)->afterCommit();
 
