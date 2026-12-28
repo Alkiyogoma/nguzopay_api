@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Collections;
 
+use App\Domain\Billing\Models\Customer;
 use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\InboundEvent;
@@ -13,6 +14,7 @@ use App\Domain\Collections\Providers\InvalidNotification;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 /**
  * GoFreshPay / Moko Afrika — DRC MM + hosted card (D-050).
@@ -64,9 +66,9 @@ class GoFreshPayProviderTest extends CollectionsTestCase
 
     private function drcIntent(array $overrides = []): PaymentIntent
     {
-        $customer = new \App\Domain\Billing\Models\Customer();
+        $customer = new Customer;
         $customer->forceFill([
-            'id' => (string) \Illuminate\Support\Str::ulid(),
+            'id' => (string) Str::ulid(),
             'business_id' => $this->business->id,
             'name' => 'Jean Kabala',
             'email' => 'jean@example.cd',
@@ -74,9 +76,9 @@ class GoFreshPayProviderTest extends CollectionsTestCase
             'reference' => 'C-'.random_int(1000, 9999),
         ])->save();
 
-        $intent = new PaymentIntent();
+        $intent = new PaymentIntent;
         $intent->forceFill(array_merge([
-            'id' => (string) \Illuminate\Support\Str::ulid(),
+            'id' => (string) Str::ulid(),
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'amount' => 5000,
@@ -93,9 +95,9 @@ class GoFreshPayProviderTest extends CollectionsTestCase
 
     private function attemptFor(PaymentIntent $intent, string $providerCode = 'gofreshpay'): PaymentAttempt
     {
-        $attempt = new PaymentAttempt();
+        $attempt = new PaymentAttempt;
         $attempt->forceFill([
-            'id' => (string) \Illuminate\Support\Str::ulid(),
+            'id' => (string) Str::ulid(),
             'payment_intent_id' => $intent->id,
             'provider' => $providerCode,
             'status' => 'pending',
@@ -444,7 +446,7 @@ class GoFreshPayProviderTest extends CollectionsTestCase
         $body = [
             'Status' => 'Success',
             'Trans_Status' => 'Successful',
-            'Reference' => (string) \Illuminate\Support\Str::ulid(),
+            'Reference' => (string) Str::ulid(),
             'Transaction_id' => 'PD-xyz',
             'PayDRC_Reference' => 'PD-xyz',
             'Action' => 'debit',

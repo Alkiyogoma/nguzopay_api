@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
-use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Models\FeeStatement;
 use App\Domain\Billing\Pricing\RateCard;
 use App\Domain\Business\Models\Business;
@@ -11,6 +10,7 @@ use App\Domain\Collections\Connections\ProviderCatalog;
 use App\Domain\Collections\Connections\ProviderConnection;
 use App\Domain\Collections\Services\FeeCalculator;
 use App\Domain\Identity\Services\StepUp;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

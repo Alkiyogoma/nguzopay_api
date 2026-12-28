@@ -4,7 +4,9 @@ namespace Tests\Feature\Auth;
 
 use App\Domain\Identity\Models\TrustedDevice;
 use App\Domain\Identity\Models\User;
+use App\Domain\Notifications\Sms\SmsSender;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class TrustedDeviceTest extends TestCase
@@ -27,7 +29,7 @@ class TrustedDeviceTest extends TestCase
         $this->assertNotEmpty($trusted);
         $this->assertSame(1, TrustedDevice::count());
 
-        app(\App\Domain\Notifications\Sms\SmsSender::class)->flush();
+        app(SmsSender::class)->flush();
 
         // Second login same day — same token skips the OTP entirely.
         $this->postJson('/api/v1/auth/otp/request', [
@@ -55,7 +57,7 @@ class TrustedDeviceTest extends TestCase
         // After the TTL, the device is no longer trusted.
         $this->travel((int) config('nguzopay.auth.trusted_device_ttl_hours') + 1)->hours();
 
-        app(\App\Domain\Notifications\Sms\SmsSender::class)->flush();
+        app(SmsSender::class)->flush();
 
         $this->postJson('/api/v1/auth/otp/request', [
             'phone' => '0712345678',
@@ -98,7 +100,7 @@ class TrustedDeviceTest extends TestCase
 
         $this->assertNotEmpty($trusted);
 
-        app(\App\Domain\Notifications\Sms\SmsSender::class)->flush();
+        app(SmsSender::class)->flush();
 
         // Next password sign-in with the trusted token skips the SMS second step.
         $this->postJson('/api/v1/auth/login', [
@@ -123,10 +125,10 @@ class TrustedDeviceTest extends TestCase
             'code' => $this->lastOtp('255712345678'),
         ])->json('trusted_device_token');
 
-        \Laravel\Sanctum\Sanctum::actingAs($user->fresh());
+        Sanctum::actingAs($user->fresh());
         $this->postJson('/api/v1/auth/logout-all')->assertOk();
 
-        app(\App\Domain\Notifications\Sms\SmsSender::class)->flush();
+        app(SmsSender::class)->flush();
 
         $this->postJson('/api/v1/auth/otp/request', [
             'phone' => '0712345678',

@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Developers\Jobs\DeliverWebhook;
 use App\Domain\Developers\Models\ApiKey;
@@ -14,6 +13,7 @@ use App\Domain\Developers\Webhooks\WebhookDispatcher;
 use App\Domain\Developers\Webhooks\WebhookEvents;
 use App\Domain\Developers\Webhooks\WebhookSender;
 use App\Domain\Identity\Services\StepUp;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;

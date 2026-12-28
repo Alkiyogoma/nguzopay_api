@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
-use App\Exceptions\ActionFailed;
 use App\Domain\Identity\Services\StepUp;
 use App\Domain\Payouts\Models\Payout;
 use App\Domain\Payouts\Services\PayoutService;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PayoutResource;
 use Illuminate\Http\Request;

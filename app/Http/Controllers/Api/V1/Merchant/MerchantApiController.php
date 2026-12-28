@@ -2,13 +2,12 @@
 
 namespace App\Http\Controllers\Api\V1\Merchant;
 
-use App\Domain\Collections\Enums\IntentStatus;
-use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Services\ControlNumberService;
 use App\Domain\Billing\Services\InvoiceService;
 use App\Domain\Business\Models\Business;
+use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
@@ -19,6 +18,7 @@ use App\Domain\Collections\Services\WebhookIngestor;
 use App\Domain\Developers\Models\ApiKey;
 use App\Domain\Payouts\Services\PayoutService;
 use App\Domain\Platform\Services\AuditLogger;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CustomerResource;
 use App\Http\Resources\InvoiceResource;

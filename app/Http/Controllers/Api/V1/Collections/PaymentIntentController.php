@@ -2,10 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
-use App\Domain\Collections\Enums\IntentStatus;
-use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Connections\ProviderAccounts;
+use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\PaymentIntent;
 use App\Domain\Collections\Providers\MockProvider;
@@ -13,6 +12,7 @@ use App\Domain\Collections\Providers\ProviderRegistry;
 use App\Domain\Collections\Reports\RequestsReport;
 use App\Domain\Collections\Services\PaymentIntentService;
 use App\Domain\Collections\Services\WebhookIngestor;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PaymentIntentResource;
 use Illuminate\Http\JsonResponse;

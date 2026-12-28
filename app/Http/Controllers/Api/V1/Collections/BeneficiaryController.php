@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\V1\Collections;
 
-use App\Exceptions\ActionFailed;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Reports\BeneficiariesReport;
@@ -15,6 +14,7 @@ use App\Domain\Payouts\Services\BeneficiaryService;
 use App\Domain\Payouts\Support\TanzanianBanks;
 use App\Domain\Platform\Models\AuditLog;
 use App\Domain\Platform\Services\AuditLogger;
+use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PayoutResource;
 use Carbon\Carbon;
