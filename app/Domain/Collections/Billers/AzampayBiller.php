@@ -5,6 +5,7 @@ namespace App\Domain\Collections\Billers;
 use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\ControlNumber;
 use App\Domain\Billing\Models\Invoice;
+use App\Domain\Billing\Services\ControlNumberService;
 use App\Domain\Collections\Models\InboundEvent;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Services\PaymentRecorder;
@@ -261,7 +262,7 @@ class AzampayBiller
 
     private function reference(mixed $value): string
     {
-        return preg_replace('/\D/', '', (string) $value);
+        return ControlNumberService::normalize((string) $value);
     }
 
     private function currencyOk(array $data): bool

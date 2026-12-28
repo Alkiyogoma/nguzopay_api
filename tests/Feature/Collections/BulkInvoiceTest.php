@@ -43,7 +43,7 @@ class BulkInvoiceTest extends CollectionsTestCase
             ->assertJsonCount(2, 'data.lines')
             ->assertJsonCount(2, 'data.installments')
             ->json('data');
-        $this->assertMatchesRegularExpression('/^\d{11}$/', $inv['control_number']);
+        $this->assertMatchesRegularExpression('/^NG\d{10}$/', $inv['control_number']);
 
         // A retry or double-click creates nothing new.
         $this->postJson($this->url('invoices/bulk'), $this->payload($chosen, ['group_id' => $group]))

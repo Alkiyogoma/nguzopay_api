@@ -138,14 +138,27 @@ class MerchantApiController extends Controller
     public function createCustomer(Request $request, AuditLogger $audit, ControlNumberService $controls): JsonResponse
     {
         $business = $this->business($request);
+        // `reference` is unique per business. We used to let the unique rule
+        // reject duplicates (422), which pushed callers like DarSMS into retry
+        // loops that created a fresh customer with no reference each time.
+        // Now a repeat on the same reference returns the existing record 200,
+        // so one business + one reference → one customer, and the admin view
+        // shows one row per actual payer instead of one row per push.
         $data = $request->validate([
             'name' => ['required', 'string', 'max:190'],
-            'reference' => ['nullable', 'string', 'max:64', Rule::unique('customers')->where('business_id', $business->id)],
+            'reference' => ['nullable', 'string', 'max:64'],
             'email' => ['nullable', 'email:rfc', 'max:190'],
             'metadata' => ['nullable', 'array'],
         ]);
         if ($request->filled('phone')) {
             $data['phone'] = $this->phone($request, 'phone', required: false);
+        }
+
+        if (! empty($data['reference'])) {
+            $existing = $business->customers()->where('reference', $data['reference'])->first();
+            if ($existing) {
+                return (new CustomerResource($existing->load('accountNumber', 'group')))->response()->setStatusCode(200);
+            }
         }
 
         $customer = new Customer($data);

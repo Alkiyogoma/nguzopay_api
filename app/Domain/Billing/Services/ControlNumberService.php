@@ -9,10 +9,11 @@ use App\Domain\Business\Models\Business;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Control numbers are all digits, so payers can key them on any phone menu
- * (SIM banking, USSD, agent terminals): 4-digit merchant code + 6-digit
- * sequence + Luhn check digit, e.g. 1001 000457 3 → "10010004573".
- * The check digit catches a mistyped digit before the bank asks us (D-018).
+ * Control numbers carry the NguzoPay brand on every bank receipt: "NG" prefix
+ * + 4-digit merchant code + 5-digit sequence + Luhn check digit = 12 chars,
+ * e.g. NG 1001 00045 7 → "NG10010004570". The check digit catches a mistyped
+ * character before the bank asks us (D-018). Non-alphanumerics and case are
+ * ignored when a bank hands back the reference ("ng-1001 00045-7" resolves).
  */
 class ControlNumberService
 {
@@ -31,14 +32,20 @@ class ControlNumberService
 
     public function find(string $number): ?ControlNumber
     {
-        $number = preg_replace('/\D/', '', $number);
+        $number = self::normalize($number);
 
         return self::isValid($number) ? ControlNumber::where('number', $number)->first() : null;
     }
 
+    /** Strip anything that isn't a letter or digit and upper-case, so "ng 1001 00045-7" matches "NG10010004570". */
+    public static function normalize(string $number): string
+    {
+        return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $number));
+    }
+
     public static function isValid(string $number): bool
     {
-        return (bool) preg_match('/^\d{11}$/', $number) && self::luhn(substr($number, 0, -1)) === (int) substr($number, -1);
+        return (bool) preg_match('/^NG\d{10}$/', $number) && self::luhn(substr($number, 2, -1)) === (int) substr($number, -1);
     }
 
     public static function luhn(string $digits): int
@@ -59,11 +66,11 @@ class ControlNumberService
             $sequence = $business->next_control_sequence;
             Business::whereKey($businessId)->increment('next_control_sequence');
 
-            $base = str_pad((string) $business->code, 4, '0', STR_PAD_LEFT).str_pad((string) $sequence, 6, '0', STR_PAD_LEFT);
+            $base = str_pad((string) $business->code, 4, '0', STR_PAD_LEFT).str_pad((string) $sequence, 5, '0', STR_PAD_LEFT);
 
             return ControlNumber::create($attributes + [
                 'business_id' => $businessId,
-                'number' => $base.self::luhn($base),
+                'number' => 'NG'.$base.self::luhn($base),
             ]);
         });
     }

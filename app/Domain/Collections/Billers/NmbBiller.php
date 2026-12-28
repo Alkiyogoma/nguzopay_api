@@ -5,6 +5,7 @@ namespace App\Domain\Collections\Billers;
 use App\Domain\Billing\Enums\InvoiceStatus;
 use App\Domain\Billing\Models\ControlNumber;
 use App\Domain\Billing\Models\Invoice;
+use App\Domain\Billing\Services\ControlNumberService;
 use App\Domain\Collections\Models\InboundEvent;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Services\PaymentRecorder;
@@ -200,7 +201,7 @@ class NmbBiller
         $same = $existing->provider_reference === $transactionId
             && ($existing->details['bank_reference'] ?? null) === $bankReference
             && $existing->amount === $amount
-            && $existing->controlNumber?->number === preg_replace('/\D/', '', $reference);
+            && $existing->controlNumber?->number === ControlNumberService::normalize($reference);
 
         return $same ? $this->receipt($existing, $transactionId, $reference) : $this->failure('Duplicate transaction reference');
     }

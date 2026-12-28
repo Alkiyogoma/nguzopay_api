@@ -62,20 +62,20 @@ class CrdbBillerTest extends CollectionsTestCase
         return $this->crdb($signing, $reference, $json);
     }
 
-    public function test_control_numbers_are_numeric_with_a_check_digit(): void
+    public function test_control_numbers_carry_the_ng_prefix_with_a_check_digit(): void
     {
         $customer = $this->customer();
         $invoice = $this->getJson($this->url('invoices/'.$this->invoice($customer['id'], 10_000)['id']))->json('data');
 
         foreach ([$customer['account_number'], $invoice['control_number']] as $number) {
-            $this->assertMatchesRegularExpression('/^\d{11}$/', $number);
-            $this->assertStringStartsWith((string) $this->business->code, $number);
+            $this->assertMatchesRegularExpression('/^NG\d{10}$/', $number);
+            $this->assertStringStartsWith('NG'.(string) $this->business->code, $number);
             $this->assertTrue(ControlNumberService::isValid($number));
         }
         $this->assertNotSame($customer['account_number'], $invoice['control_number']);
 
         // One mistyped digit fails the check digit, so it is not even looked up.
-        $typo = substr($invoice['control_number'], 0, 5).((int) $invoice['control_number'][5] + 1) % 10 .substr($invoice['control_number'], 6);
+        $typo = substr($invoice['control_number'], 0, 7).((int) $invoice['control_number'][7] + 1) % 10 .substr($invoice['control_number'], 8);
         $this->verify($typo)->assertJsonPath('status', '204');
     }
 
