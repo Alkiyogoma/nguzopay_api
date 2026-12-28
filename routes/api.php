@@ -306,6 +306,16 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('businesses', [Admin\BusinessReviewController::class, 'index'])->name('businesses.index');
             Route::get('merchants', [Admin\BusinessManagementController::class, 'index'])->name('merchants.index');
 
+            // Provider routing rules (operator / amount / channel → provider).
+            Route::controller(Admin\ProviderRoutingController::class)->prefix('provider-routing')->name('provider-routing.')->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::middleware('two-factor')->group(function () {
+                    Route::post('/', 'store')->name('store');
+                    Route::patch('{rule}', 'update')->name('update');
+                    Route::delete('{rule}', 'destroy')->name('destroy');
+                });
+            });
+
             // Platform-wide transactions, with the same Print/Export as merchants.
             Route::controller(Admin\TransactionController::class)->group(function () {
                 Route::get('payments', 'payments')->name('payments');

@@ -26,6 +26,7 @@ class PaymentIntentService
     public function __construct(
         private readonly ProviderRegistry $providers,
         private readonly ProviderAccounts $accounts,
+        private readonly PaymentRouter $router,
         private readonly AuditLogger $audit,
         private readonly AttemptOutcome $outcomes,
     ) {}
@@ -52,8 +53,17 @@ class PaymentIntentService
         $amount = (int) $data['amount'];
         [$invoice, $customer] = $this->target($business, $data, $amount);
 
-        // The business's own choice of providers and accounts (D-043).
-        $provider = $data['provider'] ?? $this->accounts->defaultFor($business);
+        // Operator is resolved first so admin routing rules can match on it.
+        $operator = isset($data['operator']) ? MobileOperator::from($data['operator']) : MobileOperator::fromPhone($data['phone']);
+
+        // Precedence:
+        //   1. explicit $data['provider'] from the caller (always wins);
+        //   2. admin-managed routing rules (operator / amount / channel);
+        //   3. the business's own default.
+        // Unknown / disabled providers fall through to the default.
+        $provider = $data['provider']
+            ?? $this->router->pick($business, 'mobile_money', $operator, $amount);
+
         $connection = $provider ? $this->accounts->active($business, $provider) : null;
         if (! $connection || ! $this->providers->knows($provider)) {
             throw ValidationException::withMessages(['provider' => $provider
@@ -67,7 +77,6 @@ class PaymentIntentService
             throw ValidationException::withMessages(['amount' => 'Mobile-money payments must be between '.number_format($min).' and '.number_format($max).' TZS.']);
         }
 
-        $operator = isset($data['operator']) ? MobileOperator::from($data['operator']) : MobileOperator::fromPhone($data['phone']);
         if (! $operator && $adapter->requiresOperator()) {
             throw ValidationException::withMessages(['operator' => "Choose the payer's mobile network."]);
         }
