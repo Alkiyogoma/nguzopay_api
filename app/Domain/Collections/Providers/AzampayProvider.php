@@ -150,10 +150,20 @@ class AzampayProvider implements BankCheckoutProvider, CollectionProvider
     public function parseNotification(Request $request): ProviderNotification
     {
         $data = json_decode($request->getContent(), true) ?? $request->request->all();
-        if (! is_array($data) || ! $data || array_filter($data, fn ($value) => ! is_scalar($value) && $value !== null)) {
+        if (! is_array($data) || ! $data) {
             throw new InvalidNotification('Malformed Azampay notification.');
         }
         $data = array_change_key_case($data, CASE_LOWER);
+        // Azampay echoes back `additionalProperties` as a JSON object. The
+        // shape check used to reject any payload with a non-scalar field, so
+        // every real callback was 401'd. Now we only enforce scalar on the
+        // fields we actually read below.
+        $scalarFields = ['reference', 'transid', 'externalreference', 'utilityref', 'transactionstatus', 'currency', 'amount', 'operator', 'msisdn', 'message', 'signature'];
+        foreach ($scalarFields as $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null && ! is_scalar($data[$field])) {
+                throw new InvalidNotification("Azampay field `{$field}` is not scalar.");
+            }
+        }
         $signature = (string) ($data['signature'] ?? '');
 
         if ($signature === '') {
