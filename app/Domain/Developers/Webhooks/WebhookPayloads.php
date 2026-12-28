@@ -36,6 +36,10 @@ class WebhookPayloads
             'credited_amount' => $p->credited_amount,
             'paid_at' => $p->paid_at?->toIso8601String(),
             'payment_request_id' => $p->payment_intent_id,
+            // Deprecated alias kept so earlier integrators (DarSMS ≤ Dec 2026)
+            // keep resolving callbacks. Public contract: add fields, never
+            // rename. New consumers should read `payment_request_id`.
+            'payment_intent_id' => $p->payment_intent_id,
             'customer' => $p->customer ? self::customer($p->customer) : null,
             'invoices' => $p->allocations->map(fn ($a) => [
                 'id' => $a->invoice_id,
