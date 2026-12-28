@@ -56,6 +56,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::get('customers', 'customers')->middleware('api.key:customers:read')->name('customers.index');
         Route::post('customers', 'createCustomer')->middleware('api.key:customers:write')->name('customers.store');
         Route::get('invoices', 'invoices')->middleware('api.key:invoices:read')->name('invoices.index');
+        Route::post('invoices', 'createInvoice')->middleware('api.key:invoices:write')->name('invoices.store');
         Route::get('invoices/{id}', 'invoice')->middleware('api.key:invoices:read')->name('invoices.show');
         // Sandbox only: finish a test (mock) payment request as the payer would.
         Route::post('payment-requests/{id}/simulate', 'simulate')->middleware('api.key:sandbox:simulate')->name('payment-requests.simulate');

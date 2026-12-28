@@ -23,6 +23,7 @@ class ApiKey extends Model
         'customers:read' => 'Read customers',
         'customers:write' => 'Create customers',
         'invoices:read' => 'Read invoices',
+        'invoices:write' => 'Create invoices',
         'sandbox:simulate' => 'Complete test payments (sandbox only)',
     ];
 

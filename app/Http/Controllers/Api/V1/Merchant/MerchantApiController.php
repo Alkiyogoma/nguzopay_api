@@ -7,6 +7,7 @@ use App\Exceptions\ActionFailed;
 use App\Domain\Billing\Models\Customer;
 use App\Domain\Billing\Models\Invoice;
 use App\Domain\Billing\Services\ControlNumberService;
+use App\Domain\Billing\Services\InvoiceService;
 use App\Domain\Business\Models\Business;
 use App\Domain\Collections\Enums\MobileOperator;
 use App\Domain\Collections\Models\Payment;
@@ -176,6 +177,40 @@ class MerchantApiController extends Controller
     public function invoice(Request $request, string $id): InvoiceResource
     {
         return new InvoiceResource(Invoice::where('business_id', $this->business($request)->id)->with('customer', 'controlNumber', 'lines', 'installments')->findOrFail($id));
+    }
+
+    /**
+     * Create an invoice for a customer. Idempotent on `external_reference`: a
+     * repeat with the same reference returns the original invoice unchanged,
+     * so merchant systems (e.g. DarSMS auto-provisioning per SMS purchase) can
+     * retry safely without creating duplicates in the admin ledger.
+     */
+    public function createInvoice(Request $request, InvoiceService $invoices): JsonResponse
+    {
+        $data = $request->validate([
+            'customer_id' => ['required', 'string'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'allow_partial' => ['nullable', 'boolean'],
+            'min_amount' => ['nullable', 'integer', 'min:1'],
+            'due_date' => ['nullable', 'date'],
+            'external_reference' => ['nullable', 'string', 'max:64'],
+            'lines' => ['required', 'array', 'min:1'],
+            'lines.*.description' => ['required', 'string', 'max:255'],
+            'lines.*.quantity' => ['nullable', 'integer', 'min:1'],
+            'lines.*.unit_amount' => ['required', 'integer', 'min:1'],
+            'installments' => ['nullable', 'array'],
+            'installments.*.due_date' => ['nullable', 'date'],
+            'installments.*.amount' => ['required_with:installments', 'integer', 'min:1'],
+        ]);
+        $business = $this->business($request);
+        if (! $business->customers()->whereKey($data['customer_id'])->exists()) {
+            throw ValidationException::withMessages(['customer_id' => 'Customer not found.']);
+        }
+
+        $invoice = $invoices->create($business, $data);
+        $resource = new InvoiceResource($invoice->load('customer', 'controlNumber', 'lines', 'installments'));
+
+        return $resource->response()->setStatusCode($invoice->wasRecentlyCreated ? 201 : 200);
     }
 
     /**
