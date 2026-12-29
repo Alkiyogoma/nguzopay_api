@@ -336,6 +336,12 @@ return [
         'house_business' => env('NGUZOPAY_HOUSE_BUSINESS'),
     ],
 
+    // Merchant support: email NGUZO staff get a ticket at, and the WhatsApp number the portal shows.
+    'support' => [
+        'email' => env('NGUZOPAY_SUPPORT_EMAIL', 'support@nguzo.co.tz'),
+        'whatsapp' => env('NGUZOPAY_SUPPORT_WHATSAPP', '+255714000000'),
+    ],
+
     // Withdrawals (D-027): paid by NGUZO finance until the payout rails (P3).
     'security' => [
         'burst' => max(2, (int) env('SECURITY_HOURLY_BURST', 5)),

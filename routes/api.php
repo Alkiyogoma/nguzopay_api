@@ -24,6 +24,8 @@ use App\Http\Controllers\Api\V1\PublicDocumentController;
 use App\Http\Controllers\Api\V1\SelcomPayoutWebhookController;
 use App\Http\Controllers\Api\V1\SnippePayoutWebhookController;
 use App\Http\Controllers\Api\V1\StaffController;
+use App\Http\Controllers\Api\V1\InAppNotificationController;
+use App\Http\Controllers\Api\V1\SupportController;
 use App\Http\Controllers\Api\V1\WebhookController;
 use App\Http\Middleware\EnsureActiveAccount;
 use Illuminate\Support\Facades\Route;
@@ -163,6 +165,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
         });
 
         Route::post('invitations/{token}/accept', [StaffController::class, 'accept'])->name('invitations.accept');
+
+        // ── Support tickets (merchant-facing). Staff answer them from the admin back-office. ─────
+        Route::get('support/tickets', [SupportController::class, 'index'])->name('support.tickets.index');
+        Route::post('support/tickets', [SupportController::class, 'store'])->middleware('throttle:10,60')->name('support.tickets.store');
+
+        // ── Bell notifications (user portal + admin back-office). ──
+        Route::get('notifications/inbox', [InAppNotificationController::class, 'index'])->name('notifications.inbox.index');
+        Route::post('notifications/inbox/read-all', [InAppNotificationController::class, 'readAll'])->name('notifications.inbox.read-all');
+        Route::post('notifications/inbox/{notification}/read', [InAppNotificationController::class, 'read'])->name('notifications.inbox.read');
 
         // ── Businesses ───────────────────────────────────────────────
         Route::get('businesses', [BusinessController::class, 'index'])->name('businesses.index');
@@ -419,6 +430,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('users', [Admin\UserController::class, 'index'])->name('users.index');
             Route::get('users/{user}', [Admin\UserController::class, 'show'])->name('users.show');
             Route::get('audit-logs', Admin\AuditLogController::class)->name('audit');
+
+            // Support inbox: list, open, reply to and close merchant tickets.
+            Route::controller(Admin\SupportController::class)->prefix('support')->name('support.')->group(function () {
+                Route::get('tickets', 'index')->name('tickets.index');
+                Route::get('tickets/{ticket}', 'show')->name('tickets.show');
+                Route::patch('tickets/{ticket}', 'update')->name('tickets.update');
+                Route::post('tickets/{ticket}/reply', 'reply')->name('tickets.reply');
+                Route::post('tickets/{ticket}/close', 'close')->name('tickets.close');
+            });
         });
     });
 });
