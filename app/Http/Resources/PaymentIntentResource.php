@@ -26,6 +26,9 @@ class PaymentIntentResource extends JsonResource
             'status' => $this->status->value,
             'failure_reason' => $this->failure_reason,
             'invoice_id' => $this->invoice_id,
+            // The provider's own reference (e.g. Snippe's SN… or Azampay's transactionId), from the
+            // latest attempt. Shown on the Payment requests table so staff can cross-check at the provider.
+            'provider_reference' => $this->whenLoaded('attempts', fn () => $this->attempts->sortByDesc('created_at')->first()?->provider_reference),
             'business' => $this->whenLoaded('business', fn () => $this->business ? ['id' => $this->business->id, 'name' => $this->business->displayName(), 'code' => $this->business->code] : null),
             'customer' => $this->whenLoaded('customer', fn () => ['id' => $this->customer->id, 'name' => $this->customer->name]),
             'invoice' => $this->whenLoaded('invoice', fn () => $this->invoice ? ['id' => $this->invoice->id, 'number' => $this->invoice->number] : null),

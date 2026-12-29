@@ -19,7 +19,9 @@ class RequestsReport extends Report
 
     protected function base(?Business $business): Builder
     {
-        return PaymentIntent::where('payment_intents.business_id', $business->id)->with('customer', 'invoice')->latest();
+        return PaymentIntent::where('payment_intents.business_id', $business->id)
+            ->with('customer', 'invoice', 'attempts:id,payment_intent_id,provider_reference,created_at')
+            ->latest();
     }
 
     protected function dateColumn(): string
