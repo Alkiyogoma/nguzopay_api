@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Deploy the NguzoPay API in place, in /var/www/nguzopay_api. Run as root:
-#   sudo nguzopay-deploy-api v1.2.0      deploy a tag
-#   sudo nguzopay-deploy-api --rollback  go back to the tag deployed before (code only: migrations are NOT undone)
+#   sudo nguzopay-deploy-api main        deploy the tip of a branch (fetched from origin first)
+#   sudo nguzopay-deploy-api v1.2.0      deploy a tag or commit SHA
+#   sudo nguzopay-deploy-api --rollback  go back to the ref deployed before (code only: migrations are NOT undone)
 # Git runs as root, with the GitHub access root already has on this server. Composer and artisan run
 # as the nguzopay user. If any step fails, the previous tag is put back and the API comes back up.
 set -Eeuo pipefail
@@ -18,15 +19,17 @@ if [[ ${1:-} == --rollback ]]; then
   REF=$(cat "$APP/.deploy-previous" 2>/dev/null) || { echo "No previous release recorded."; exit 1; }
   echo "Rolling back to $REF. Database migrations are NOT undone."
 else
-  REF=${1:?usage: nguzopay-deploy-api <tag> | --rollback}
+  REF=${1:?usage: nguzopay-deploy-api <branch|tag|sha> | --rollback}
 fi
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
   echo "Files in $APP were changed by hand. Undo or commit them first:"; git status --short --untracked-files=no; exit 1
 fi
 CUR=$(git describe --tags --always)
-git fetch --quiet --tags --force origin
-git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Unknown tag or commit: $REF"; exit 1; }
+git fetch --quiet --tags --force --prune origin
+# A plain branch name (main, hotfix/foo) resolves to its origin tip, never a stale local branch.
+if git show-ref --verify --quiet "refs/remotes/origin/$REF"; then REF="origin/$REF"; fi
+git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Unknown ref (branch, tag or SHA): $REF"; exit 1; }
 
 # Pre-change backup (DRP §7). Skip only on the very first deploy and on the standby.
 if [[ ${SKIP_BACKUP:-0} == 1 ]]; then echo "WARNING: pre-change backup skipped"; else /usr/local/sbin/nguzopay-backup predeploy; fi

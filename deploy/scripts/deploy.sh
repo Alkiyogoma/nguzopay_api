@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # One command for every release after the first deployment. Installed as /usr/local/sbin/nguzopay-deploy.
 #
-#   sudo nguzopay-deploy v1.0.1                       API (and the portal, if it runs on this server), same tag
-#   sudo nguzopay-deploy --api v1.0.1 --portal v1.0.2 different tags
-#   sudo nguzopay-deploy --api v1.0.1                 API only
-#   sudo nguzopay-deploy --portal v1.0.2              portal only
-#   sudo nguzopay-deploy --rollback                   both back to the previous tag (migrations NOT undone)
+#   sudo nguzopay-deploy main                         API (and the portal, if it runs on this server), tip of main
+#   sudo nguzopay-deploy v1.0.1                       same thing, from a tag
+#   sudo nguzopay-deploy --api main --portal v1.0.2   different refs per app
+#   sudo nguzopay-deploy --api main                   API only
+#   sudo nguzopay-deploy --portal main                portal only
+#   sudo nguzopay-deploy --rollback                   both back to the previous ref (migrations NOT undone)
 #   sudo nguzopay-deploy --status                     show what is live
+#
+# The ref can be any branch (main), tag (v1.2.0) or commit SHA. Branches resolve to origin/<branch>
+# after a fetch, so you never deploy a stale local copy.
 #
 # The portal runs on Vercel in production: when $PORTAL_DIR does not exist, everything here is API only.
 # Works the same on both servers. If /etc/nguzopay/role says "standby", it skips the pre-change backup
@@ -31,16 +35,16 @@ case ${1:-} in
     for s in nguzopay-horizon php8.3-fpm nginx; do echo "$s: $(systemctl is-active $s || true)"; done
     exit 0 ;;
   --rollback) ROLLBACK=1 ;;
-  v*|[0-9a-f]*) API_REF=$1; [[ $HAS_PORTAL == 1 ]] && PORTAL_REF=$1 ;;
   --api|--portal)
     while [[ $# -gt 0 ]]; do
       case $1 in
-        --api) API_REF=${2:?--api needs a tag}; shift 2 ;;
-        --portal) PORTAL_REF=${2:?--portal needs a tag}; shift 2 ;;
+        --api) API_REF=${2:?--api needs a ref}; shift 2 ;;
+        --portal) PORTAL_REF=${2:?--portal needs a ref}; shift 2 ;;
         *) echo "Unknown option: $1"; exit 1 ;;
       esac
     done ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  ""|-*) sed -n '2,15p' "$0"; exit 1 ;;
+  *) API_REF=$1; [[ $HAS_PORTAL == 1 ]] && PORTAL_REF=$1 ;;
 esac
 
 exec > >(tee -a "$LOG") 2>&1

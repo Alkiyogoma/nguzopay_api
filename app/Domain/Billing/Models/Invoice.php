@@ -63,6 +63,11 @@ class Invoice extends Model
         return $this->hasOne(ControlNumber::class);
     }
 
+    public function paymentLink(): BelongsTo
+    {
+        return $this->belongsTo(\App\Domain\Collections\Models\PaymentLink::class, 'payment_link_id');
+    }
+
     public function balance(): int
     {
         return max(0, $this->amount_due - $this->amount_paid);

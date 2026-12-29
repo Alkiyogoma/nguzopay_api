@@ -74,6 +74,11 @@ class AllocationService
             $invoice->version++;
             $invoice->save();
 
+            if ($invoice->payment_link_id) {
+                \App\Domain\Collections\Models\PaymentLink::whereKey($invoice->payment_link_id)
+                    ->update(['paid_amount_total' => DB::raw('paid_amount_total + '.(int) $toApply)]);
+            }
+
             return $toApply;
         });
     }

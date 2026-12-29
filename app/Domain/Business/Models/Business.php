@@ -150,6 +150,11 @@ class Business extends Model
         return $this->hasMany(Beneficiary::class);
     }
 
+    public function paymentLinks(): HasMany
+    {
+        return $this->hasMany(\App\Domain\Collections\Models\PaymentLink::class);
+    }
+
     public function beneficiaryGroups(): HasMany
     {
         return $this->hasMany(BeneficiaryGroup::class);

@@ -16,7 +16,7 @@ it says what to look at first.
 | Portal (`Alkiyogoma/nguzopay`, Next.js 15) | **Vercel**, not this server; it calls the API at `https://dev.nguzo.co.tz` |
 | Runs as | its own Linux user `nguzopay`, so the other apps cannot read NguzoPay's keys and data |
 | Data | PostgreSQL 16 and Redis, localhost only |
-| Deploy, after the first time | **one command:** `sudo nguzopay-deploy v1.0.1` (Part F) |
+| Deploy, after the first time | **one command:** `sudo nguzopay-deploy main` (or a tag; Part F) |
 
 Config files and scripts are in this repo under [`deploy/`](deploy/), so on the server they are in
 `/var/www/nguzopay_api/deploy/`. Background and the DR design: `docs/04-deployment/deploy-ubuntu-24.md`
@@ -41,7 +41,7 @@ CRDB/NMB ─IPsec─> /api/v1/billers/*  (Nginx allow-list + app IP list)
       DR plan. Note both public IPs.
 - [ ] **DNS**: an A record for `dev.nguzo.co.tz` pointing to the **primary** IP, TTL 300 seconds.
       (`pay.nguzo.co.tz` stays pointed at Vercel.)
-- [ ] **A release tag** on the API repo, e.g. `v1.0.0`. Production always deploys a tag, never `main`.
+- [ ] **A ref to deploy** on the API repo: a release tag (e.g. `v1.0.0`) or a branch (`main`). Tags are the safer default for named releases; `main` is fine for frequent deploys with CI green.
 - [ ] **GitHub access for root** on the server: `root` can fetch the API repo (it already cloned it).
 - [ ] **Vercel access** to the portal project (to set its environment variables in B12).
 - [ ] **Secrets** in your password manager (never in git, chat or email): database password, mail
@@ -898,20 +898,24 @@ the bucket has the set and the daily check is green.
 
 ## Part F. Every release after the first: one command
 
-1. Tag the release in the API repo (`git tag v1.0.1 && git push origin v1.0.1`).
-2. On the **primary**, then on the **standby**:
+On the **primary**, then on the **standby**:
 
 ```bash
-sudo nguzopay-deploy v1.0.1
+sudo nguzopay-deploy main
 ```
 
-That is all. It deploys the API, logs everything to `/var/log/nguzopay-deploy.log`, and on the
-standby it skips the backup and stops Horizon again afterwards. Portal changes are deployed by Vercel
-(push to the portal repo), not by this command.
+That deploys the tip of `main` (fetched from origin first, so a stale local branch is never used),
+logs everything to `/var/log/nguzopay-deploy.log`, and on the standby skips the backup and stops
+Horizon again afterwards. Portal changes are deployed by Vercel (push to the portal repo), not by
+this command.
+
+Prefer a named release? Tag it in the API repo (`git tag v1.0.1 && git push origin v1.0.1`) and
+pass the tag to the same command — it also accepts a commit SHA.
 
 | You want | Command |
 |---|---|
-| Deploy a release | `sudo nguzopay-deploy v1.0.1` |
+| Deploy the tip of `main` | `sudo nguzopay-deploy main` |
+| Deploy a named tag | `sudo nguzopay-deploy v1.0.1` |
 | Undo the last deploy | `sudo nguzopay-deploy --rollback` |
 | What is live? | `sudo nguzopay-deploy --status` |
 

@@ -43,6 +43,10 @@ Route::prefix('v1')->name('v1.')->group(function () {
         Route::post('invoices/{token}/bank-payments', [PublicDocumentController::class, 'payInvoiceByBank'])->where('token', '[A-Za-z0-9]{32,40}')
             ->middleware('throttle:5,1')->name('invoices.bank-payments.store');
         Route::get('invoices/{token}/bank-payments/{intent}', [PublicDocumentController::class, 'invoicePayment'])->where('token', '[A-Za-z0-9]{32,40}')->name('invoices.bank-payments.show');
+
+        // Hosted checkout links. Payers open /l/{slug}; on submit a one-off invoice is created.
+        Route::get('payment-links/{slug}', [PublicDocumentController::class, 'paymentLink'])->where('slug', '[a-z0-9]{6,20}')->name('payment-links.show');
+        Route::post('payment-links/{slug}/invoices', [PublicDocumentController::class, 'payPaymentLink'])->where('slug', '[a-z0-9]{6,20}')->middleware('throttle:20,1')->name('payment-links.invoices.store');
     });
 
     // ── Merchant API (D-028): "Authorization: Bearer np_sk_…", scoped per route ──
@@ -247,6 +251,15 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::patch('beneficiary-groups/{beneficiaryGroup}', [Collections\BeneficiaryController::class, 'updateGroup'])->name('beneficiary-groups.update');
                 Route::delete('beneficiary-groups/{beneficiaryGroup}', [Collections\BeneficiaryController::class, 'destroyGroup'])->name('beneficiary-groups.destroy');
             });
+
+            // Hosted checkout links (merchant-facing). The public /l/{slug} page is under /public/payment-links.
+            Route::get('payment-links', [Collections\PaymentLinkController::class, 'index'])->name('payment-links.index');
+            Route::post('payment-links', [Collections\PaymentLinkController::class, 'store'])->name('payment-links.store');
+            Route::get('payment-links/{paymentLink}', [Collections\PaymentLinkController::class, 'show'])->name('payment-links.show');
+            Route::patch('payment-links/{paymentLink}', [Collections\PaymentLinkController::class, 'update'])->name('payment-links.update');
+            Route::post('payment-links/{paymentLink}/pause', [Collections\PaymentLinkController::class, 'pause'])->name('payment-links.pause');
+            Route::post('payment-links/{paymentLink}/resume', [Collections\PaymentLinkController::class, 'resume'])->name('payment-links.resume');
+            Route::delete('payment-links/{paymentLink}', [Collections\PaymentLinkController::class, 'destroy'])->name('payment-links.destroy');
 
             // Payment providers (D-043): which ones, and with NguzoPay's or the business's own account.
             Route::get('providers', [Collections\ProviderController::class, 'index'])->name('providers.index');

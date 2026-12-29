@@ -10,7 +10,9 @@ use App\Domain\Collections\Connections\ProviderAccounts;
 use App\Domain\Collections\Enums\IntentStatus;
 use App\Domain\Collections\Models\Payment;
 use App\Domain\Collections\Models\PaymentIntent;
+use App\Domain\Collections\Models\PaymentLink;
 use App\Domain\Collections\Services\PaymentIntentService;
+use App\Domain\Collections\Services\PaymentLinkService;
 use App\Exceptions\ActionFailed;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -146,6 +148,61 @@ class PublicDocumentController extends Controller
         return in_array($invoice->status, [InvoiceStatus::Open, InvoiceStatus::PartiallyPaid], true)
             && $invoice->business?->canCollect()
             && $intents->bankProvider($invoice->business) !== null;
+    }
+
+    /** The hosted payment-link page: who it's for, what it asks of the payer, whether it is open. */
+    public function paymentLink(string $slug): JsonResponse
+    {
+        $link = PaymentLink::where('slug', $slug)->with('business')->firstOrFail();
+        if ($link->status === PaymentLink::STATUS_ARCHIVED) {
+            abort(404);
+        }
+
+        return response()->json(['data' => [
+            'business' => $this->business($link->business),
+            'link' => [
+                'slug' => $link->slug,
+                'title' => $link->title ?: $link->name,
+                'description' => $link->description,
+                'mode' => $link->mode,
+                'amount' => $link->amount,
+                'min_amount' => $link->min_amount,
+                'max_amount' => $link->max_amount,
+                'currency' => $link->currency,
+                'collect_name' => $link->collect_name,
+                'collect_email' => $link->collect_email,
+                'collect_phone' => $link->collect_phone,
+                'reference_label' => $link->reference_label,
+                'reference_required' => $link->reference_required,
+                'success_message' => $link->success_message,
+                'success_url' => $link->success_url,
+                'active' => $link->isActive(),
+                'inactive_reason' => $link->inactiveReason(),
+            ],
+            'checked_at' => now()->toIso8601String(),
+        ]]);
+    }
+
+    /** The payer submitted the hosted page: create the one-off invoice and send them to it. */
+    public function payPaymentLink(Request $request, string $slug, PaymentLinkService $service): JsonResponse
+    {
+        $link = PaymentLink::where('slug', $slug)->firstOrFail();
+
+        $data = $request->validate([
+            'amount' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1000000000'],
+            'name' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:150'],
+            'reference' => ['sometimes', 'nullable', 'string', 'max:60'],
+        ]);
+
+        $invoice = $service->redeem($link, $data);
+
+        return response()->json(['data' => [
+            'invoice_url' => $invoice->publicUrl(),
+            'invoice_number' => $invoice->number,
+            'amount' => $invoice->amount_due,
+        ]], 201);
     }
 
     public function receipt(string $token): JsonResponse

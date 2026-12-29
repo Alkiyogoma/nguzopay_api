@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy the NguzoPay portal (Next.js) in place, in /var/www/nguzopay. Run as root:
-#   sudo nguzopay-deploy-portal v1.2.0  |  --rollback
+#   sudo nguzopay-deploy-portal main    |  v1.2.0  |  --rollback
 # The portal is stopped while it builds (about 2-4 minutes): merchant screens and the public invoice and
 # receipt pages (/i, /r) are offline then. The API and bank/provider payments are not affected.
 # Git runs as root (existing GitHub access); npm runs as the nguzopay user.
@@ -17,15 +17,16 @@ if [[ ${1:-} == --rollback ]]; then
   REF=$(cat "$APP/.deploy-previous" 2>/dev/null) || { echo "No previous release recorded."; exit 1; }
   echo "Rolling back to $REF."
 else
-  REF=${1:?usage: nguzopay-deploy-portal <tag> | --rollback}
+  REF=${1:?usage: nguzopay-deploy-portal <branch|tag|sha> | --rollback}
 fi
 
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
   echo "Files in $APP were changed by hand. Undo or commit them first:"; git status --short --untracked-files=no; exit 1
 fi
 CUR=$(git describe --tags --always)
-git fetch --quiet --tags --force origin
-git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Unknown tag or commit: $REF"; exit 1; }
+git fetch --quiet --tags --force --prune origin
+if git show-ref --verify --quiet "refs/remotes/origin/$REF"; then REF="origin/$REF"; fi
+git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "Unknown ref (branch, tag or SHA): $REF"; exit 1; }
 
 build() {
   git checkout --quiet --force "$1"
