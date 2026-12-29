@@ -16,7 +16,7 @@ it says what to look at first.
 | Portal (`Alkiyogoma/nguzopay`, Next.js 15) | **Vercel**, not this server; it calls the API at `https://dev.nguzo.co.tz` |
 | Runs as | its own Linux user `nguzopay`, so the other apps cannot read NguzoPay's keys and data |
 | Data | PostgreSQL 16 and Redis, localhost only |
-| Deploy, after the first time | **one command:** `sudo nguzopay-deploy main` (or a tag; Part F) |
+| Deploy, after the first time | **one command:** `sudo nguzopay-deploy` (defaults to tip of main; Part F) |
 
 Config files and scripts are in this repo under [`deploy/`](deploy/), so on the server they are in
 `/var/www/nguzopay_api/deploy/`. Background and the DR design: `docs/04-deployment/deploy-ubuntu-24.md`
@@ -901,20 +901,20 @@ the bucket has the set and the daily check is green.
 On the **primary**, then on the **standby**:
 
 ```bash
-sudo nguzopay-deploy main
+sudo nguzopay-deploy
 ```
 
-That deploys the tip of `main` (fetched from origin first, so a stale local branch is never used),
-logs everything to `/var/log/nguzopay-deploy.log`, and on the standby skips the backup and stops
-Horizon again afterwards. Portal changes are deployed by Vercel (push to the portal repo), not by
-this command.
+With no argument it deploys the tip of `main` (fetched from origin first, so a stale local branch
+is never used), logs everything to `/var/log/nguzopay-deploy.log`, and on the standby skips the
+backup and stops Horizon again afterwards. Portal changes are deployed by Vercel (push to the
+portal repo), not by this command.
 
 Prefer a named release? Tag it in the API repo (`git tag v1.0.1 && git push origin v1.0.1`) and
 pass the tag to the same command — it also accepts a commit SHA.
 
 | You want | Command |
 |---|---|
-| Deploy the tip of `main` | `sudo nguzopay-deploy main` |
+| Deploy the tip of `main` | `sudo nguzopay-deploy` |
 | Deploy a named tag | `sudo nguzopay-deploy v1.0.1` |
 | Undo the last deploy | `sudo nguzopay-deploy --rollback` |
 | What is live? | `sudo nguzopay-deploy --status` |
